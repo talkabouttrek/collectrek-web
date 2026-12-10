@@ -1,7 +1,7 @@
 import os
 import requests
-from fastapi import FastAPI, Request, Form, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Form, HTTPException
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
@@ -16,7 +16,6 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 def turso_query(sql: str, args: list = None):
-    """Executes a single SQL query against Turso's HTTP v2 pipeline."""
     if not TURSO_URL or not TURSO_TOKEN:
         raise RuntimeError("Missing TURSO_URL or TURSO_TOKEN in environment variables.")
 
@@ -44,15 +43,11 @@ def turso_query(sql: str, args: list = None):
     cols = [c["name"] for c in res_data["cols"]]
     rows = []
     for r in res_data["rows"]:
-        row_dict = {}
-        for col_name, cell in zip(cols, r):
-            row_dict[col_name] = cell.get("value")
-        rows.append(row_dict)
+        rows.append({col_name: cell.get("value") for col_name, cell in zip(cols, r)})
     return rows
 
 
 def detect_columns():
-    """Maps actual column names in catalog_items so queries match your schema."""
     info = turso_query("PRAGMA table_info(catalog_items);")
     col_names = [row["name"] for row in info]
     lower_map = {c.lower(): c for c in col_names}
@@ -61,6 +56,10 @@ def detect_columns():
         for cand in candidates:
             if cand in lower_map:
                 return lower_map[cand]
+        for cand in candidates:
+            for low_name, orig_name in lower_map.items():
+                if cand in low_name:
+                    return orig_name
         return fallback
 
     return {
@@ -69,10 +68,10 @@ def detect_columns():
         "title": pick(["title", "book_title", "name"], col_names[0]),
         "author": pick(["author", "authors"]),
         "series": pick(["sub_series", "subseries", "series"]),
-        "series_num": pick(["series_num", "series_number", "number", "num"]),
+        "series_num": pick(["series_num", "series_number", "number", "num", "#"]),
         "pub_date": pick(["pub_date", "publication_date", "date", "year"]),
-        "status": pick(["status", "owned_status"]),
-        "notes": pick(["notes", "note"]),
+        "status": pick(["status", "owned", "collection_status", "state", "have"]),
+        "notes": pick(["notes", "note", "comment"]),
         "isbn": pick(["isbn", "isbn13", "isbn10"]),
     }
 
@@ -80,21 +79,25 @@ def detect_columns():
 COLS = detect_columns()
 
 
+@app.get("/api/debug")
+def debug_schema():
+    """Visit /api/debug in your browser if filters ever act strange."""
+    sample = turso_query("SELECT rowid AS _rowid, * FROM catalog_items LIMIT 3;")
+    return {"detected_columns": COLS, "sample_rows": sample}
+
+
 @app.get("/api/items")
 def get_items(q: str = "", view: str = "all"):
-    """Returns filtered catalog items for mobile cards."""
-    id_col = COLS["id"]
-    select_expr = f"rowid AS _rowid, *" if id_col == "rowid" else "*"
-
+    select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
     where_clauses = []
     params = []
 
-    if view == "owned" and COLS["status"]:
-        where_clauses.append(f'LOWER("{COLS["status"]}") = ?')
-        params.append("owned")
-    elif view == "wishlist" and COLS["status"]:
-        where_clauses.append(f'LOWER("{COLS["status"]}") LIKE ?')
-        params.append("%wish%")
+    if COLS["status"]:
+        st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", "")))'
+        if view == "owned":
+            where_clauses.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
+        elif view == "wishlist":
+            where_clauses.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
 
     if q.strip():
         like_term = f"%{q.strip()}%"
@@ -105,39 +108,62 @@ def get_items(q: str = "", view: str = "all"):
 
     where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
     order_col = COLS["pub_date"] or COLS["title"]
-    sql = f'SELECT {select_expr} FROM catalog_items {where_sql} ORDER BY "{order_col}" ASC LIMIT 150;'
+    sql = f'SELECT {select_expr} FROM catalog_items {where_sql} ORDER BY "{order_col}" ASC LIMIT 200;'
 
     rows = turso_query(sql, params)
     return {"cols": COLS, "items": rows}
 
 
-@app.post("/api/toggle-status")
-def toggle_status(item_id: str = Form(...), new_status: str = Form(...), pin: str = Form(...)):
-    """Updates Owned/Wishlist status when unlocked with your Admin PIN."""
+@app.post("/api/update-item")
+def update_item(
+    item_id: str = Form(...),
+    new_status: str = Form(...),
+    notes: str = Form(""),
+    pin: str = Form(...),
+):
     if pin != ADMIN_PIN:
         raise HTTPException(status_code=401, detail="Invalid Admin PIN")
-    if not COLS["status"]:
-        raise HTTPException(status_code=400, detail="No status column found")
 
-    id_col = "_rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
     where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-    sql = f'UPDATE catalog_items SET "{COLS["status"]}" = ? WHERE {where_col} = ?;'
-    turso_query(sql, [new_status, item_id])
-    return {"ok": True, "status": new_status}
+    updates = []
+    params = []
+
+    if COLS["status"]:
+        updates.append(f'"{COLS["status"]}" = ?')
+        params.append(new_status)
+    if COLS["notes"]:
+        updates.append(f'"{COLS["notes"]}" = ?')
+        params.append(notes)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No editable columns found")
+
+    params.append(item_id)
+    sql = f'UPDATE catalog_items SET {", ".join(updates)} WHERE {where_col} = ?;'
+    turso_query(sql, params)
+    return {"ok": True}
 
 
 @app.get("/api/isbn/{isbn}")
 def lookup_isbn(isbn: str):
-    """Checks local Turso DB first, then falls back to Open Library API."""
     clean_isbn = isbn.replace("-", "").strip()
     local_match = None
     if COLS["isbn"]:
-        rows = turso_query(f'SELECT * FROM catalog_items WHERE REPLACE("{COLS["isbn"]}", "-", "") = ? LIMIT 1;', [clean_isbn])
+        rows = turso_query(
+            f'SELECT rowid AS _rowid, * FROM catalog_items WHERE REPLACE("{COLS["isbn"]}", "-", "") = ? LIMIT 1;',
+            [clean_isbn],
+        )
         if rows:
             local_match = rows[0]
 
-    ol_resp = requests.get(f"https://openlibrary.org/isbn/{clean_isbn}.json", timeout=8)
-    ol_data = ol_resp.json() if ol_resp.status_code == 200 else None
+    ol_data = None
+    try:
+        ol_resp = requests.get(f"https://openlibrary.org/isbn/{clean_isbn}.json", timeout=8)
+        if ol_resp.status_code == 200:
+            ol_data = ol_resp.json()
+    except Exception:
+        pass
+
     return {"isbn": clean_isbn, "in_catalog": local_match, "open_library": ol_data}
 
 
@@ -151,26 +177,41 @@ def index():
   <meta name="theme-color" content="#0b0f19" />
   <title>CollecTrek</title>
   <link rel="manifest" href="/static/manifest.json" />
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
     :root { --bg: #0b0f19; --card: #151c2e; --accent: #f59e0b; --blue: #38bdf8; --green: #22c55e; --text: #f1f5f9; --muted: #94a3b8; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 80px; }
     header { background: #111827; padding: 14px 16px; border-bottom: 2px solid var(--accent); display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
     header h1 { margin: 0; font-size: 1.25rem; letter-spacing: 1px; color: var(--accent); }
-    .pin-btn { background: #1e293b; color: var(--blue); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; font-size: 0.8rem; }
+    .pin-btn { background: #1e293b; color: var(--blue); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
+    .pin-btn.unlocked { border-color: var(--green); color: var(--green); }
     .container { padding: 14px; max-width: 600px; margin: auto; }
     .nav-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
     .nav-btn { background: var(--card); border: 1px solid #26314d; color: var(--text); padding: 14px 10px; border-radius: 12px; font-weight: 600; font-size: 0.95rem; text-align: center; cursor: pointer; }
     .nav-btn.active { border-color: var(--accent); background: #1e263d; color: var(--accent); }
-    .search-box { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: var(--text); font-size: 1rem; margin-bottom: 14px; }
-    .book-card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 10px; border-left: 4px solid var(--blue); }
+    .search-row { display: flex; gap: 8px; margin-bottom: 14px; }
+    .search-box { flex: 1; padding: 12px 14px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: var(--text); font-size: 1rem; }
+    .scan-btn { background: var(--accent); color: #0b0f19; border: none; border-radius: 10px; padding: 0 14px; font-weight: 700; font-size: 0.9rem; cursor: pointer; white-space: nowrap; }
+    .book-card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 10px; border-left: 4px solid var(--blue); cursor: pointer; }
     .book-card.owned { border-left-color: var(--green); }
     .book-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
     .book-meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 8px; }
     .badge-row { display: flex; justify-content: space-between; align-items: center; }
     .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; background: #1e293b; color: var(--blue); }
     .badge.owned { background: rgba(34, 197, 94, 0.15); color: var(--green); }
-    .toggle-btn { background: var(--accent); color: #0b0f19; border: none; padding: 6px 12px; border-radius: 8px; font-weight: 700; font-size: 0.8rem; cursor: pointer; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 50; align-items: flex-end; justify-content: center; }
+    .modal-backdrop.open { display: flex; }
+    .modal-sheet { background: #111827; width: 100%; max-width: 600px; border-top: 2px solid var(--accent); border-radius: 18px 18px 0 0; padding: 20px; max-height: 88vh; overflow-y: auto; }
+    .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+    .close-btn { background: #1e293b; color: var(--text); border: none; border-radius: 8px; padding: 6px 12px; font-size: 1rem; cursor: pointer; }
+    .detail-grid { display: grid; grid-template-columns: 110px 1fr; gap: 8px; font-size: 0.9rem; margin-bottom: 14px; background: var(--card); padding: 12px; border-radius: 10px; }
+    .detail-label { color: var(--muted); font-weight: 600; }
+    textarea { width: 100%; background: #1e293b; color: var(--text); border: 1px solid #334155; border-radius: 10px; padding: 10px; font-size: 0.95rem; min-height: 75px; margin-bottom: 12px; }
+    .action-row { display: flex; gap: 10px; }
+    .primary-btn { flex: 1; background: var(--accent); color: #0b0f19; border: none; padding: 12px; border-radius: 10px; font-weight: 700; font-size: 0.95rem; cursor: pointer; }
+    .secondary-btn { flex: 1; background: var(--green); color: #0b0f19; border: none; padding: 12px; border-radius: 10px; font-weight: 700; font-size: 0.95rem; cursor: pointer; }
+    #reader { width: 100%; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
   </style>
 </head>
 <body>
@@ -178,6 +219,7 @@ def index():
     <h1>COLLECTREK</h1>
     <button class="pin-btn" id="pinBtn" onclick="setPin()">Unlock Edit</button>
   </header>
+
   <div class="container">
     <div class="nav-grid">
       <button class="nav-btn active" id="btn-owned" onclick="setView('owned')">My Collection</button>
@@ -185,21 +227,69 @@ def index():
       <button class="nav-btn" id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
       <button class="nav-btn" onclick="alert('Talk About Trek video links coming in Phase 2!')">Trek Videos</button>
     </div>
-    <input type="search" id="searchInput" class="search-box" placeholder="Search title, author, series, or ISBN..." oninput="loadItems()" />
+
+    <div class="search-row">
+      <input type="search" id="searchInput" class="search-box" placeholder="Search title, author, series, ISBN..." oninput="loadItems()" />
+      <button class="scan-btn" onclick="openScanner()">Scan ISBN</button>
+    </div>
+
+    <div id="countLabel" style="font-size:0.8rem; color:#94a3b8; margin-bottom:8px;"></div>
     <div id="results">Loading catalog...</div>
   </div>
+
+  <!-- Book Detail Modal -->
+  <div class="modal-backdrop" id="detailModal" onclick="if(event.target===this) closeDetail()">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <div id="dTitle" style="font-size:1.2rem; font-weight:700; color:var(--accent);"></div>
+          <div id="dSub" style="font-size:0.9rem; color:var(--muted); margin-top:2px;"></div>
+        </div>
+        <button class="close-btn" onclick="closeDetail()">✕</button>
+      </div>
+      <div class="detail-grid" id="dGrid"></div>
+      <label style="display:block; font-size:0.85rem; color:var(--muted); margin-bottom:4px;">Notes</label>
+      <textarea id="dNotes" placeholder="Condition, printing notes, signed copy, etc."></textarea>
+      <div class="action-row">
+        <button class="secondary-btn" id="dToggleStatusBtn" onclick="saveBookChanges(true)">Toggle Status</button>
+        <button class="primary-btn" onclick="saveBookChanges(false)">Save Notes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Barcode Scanner Modal -->
+  <div class="modal-backdrop" id="scanModal" onclick="if(event.target===this) closeScanner()">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div style="font-size:1.1rem; font-weight:700; color:var(--accent);">Scan Book Barcode (ISBN)</div>
+        <button class="close-btn" onclick="closeScanner()">✕</button>
+      </div>
+      <div id="reader"></div>
+      <div id="scanResult" style="font-size:0.95rem; color:var(--text);">Point your camera at the ISBN barcode on the back cover.</div>
+    </div>
+  </div>
+
   <script>
     let currentView = 'owned';
     let adminPin = localStorage.getItem('collectrek_pin') || '';
-    if (adminPin) document.getElementById('pinBtn').innerText = 'Edit Unlocked';
+    let loadedItems = [];
+    let colMap = {};
+    let activeBook = null;
+    let html5QrCode = null;
+
+    function updatePinButton() {
+      const btn = document.getElementById('pinBtn');
+      if (adminPin) { btn.innerText = 'Edit Unlocked'; btn.classList.add('unlocked'); }
+      else { btn.innerText = 'Unlock Edit'; btn.classList.remove('unlocked'); }
+    }
+    updatePinButton();
 
     function setPin() {
-      const p = prompt('Enter Admin PIN to edit status:');
+      const p = prompt('Enter Admin PIN (default 1701 unless changed in Render):', adminPin);
       if (p !== null) {
         adminPin = p.trim();
         localStorage.setItem('collectrek_pin', adminPin);
-        document.getElementById('pinBtn').innerText = adminPin ? 'Edit Unlocked' : 'Unlock Edit';
-        loadItems();
+        updatePinButton();
       }
     }
 
@@ -210,42 +300,138 @@ def index():
       loadItems();
     }
 
-    async function toggleStatus(id, currentStatus) {
-      if (!adminPin) { alert('Tap "Unlock Edit" at the top first.'); return; }
-      const nextStatus = (currentStatus || '').toLowerCase() === 'owned' ? 'Wishlist' : 'Owned';
-      const form = new URLSearchParams({ item_id: id, new_status: nextStatus, pin: adminPin });
-      const res = await fetch('/api/toggle-status', { method: 'POST', body: form });
-      if (res.status === 401) { alert('Wrong PIN'); localStorage.removeItem('collectrek_pin'); adminPin = ''; }
-      else { loadItems(); }
+    function isItemOwned(statusVal) {
+      const s = (statusVal || '').toString().trim().toLowerCase();
+      return ['owned', 'yes', '1', 'true', 'have'].includes(s);
     }
 
     async function loadItems() {
       const q = document.getElementById('searchInput').value;
       const res = await fetch(`/api/items?view=${currentView}&q=${encodeURIComponent(q)}`);
       const data = await res.json();
-      const c = data.cols;
-      const container = document.getElementById('results');
-      if (!data.items.length) { container.innerHTML = '<p style="color:#94a3b8;text-align:center;">No matching books found.</p>'; return; }
+      colMap = data.cols;
+      loadedItems = data.items;
 
-      container.innerHTML = data.items.map(item => {
-        const id = item[c.id] || item._rowid;
-        const title = item[c.title] || 'Untitled';
-        const author = c.author && item[c.author] ? item[c.author] : '';
-        const series = c.series && item[c.series] ? item[c.series] : '';
-        const num = c.series_num && item[c.series_num] ? '#' + item[c.series_num] : '';
-        const status = c.status && item[c.status] ? item[c.status] : 'Wishlist';
-        const isOwned = status.toLowerCase() === 'owned';
+      document.getElementById('countLabel').innerText = `Showing ${loadedItems.length} books (${currentView.toUpperCase()})`;
+      const container = document.getElementById('results');
+      if (!loadedItems.length) {
+        container.innerHTML = '<p style="color:#94a3b8;text-align:center;">No matching books found.</p>';
+        return;
+      }
+
+      container.innerHTML = loadedItems.map((item, idx) => {
+        const title = item[colMap.title] || 'Untitled';
+        const author = colMap.author && item[colMap.author] ? item[colMap.author] : '';
+        const series = colMap.series && item[colMap.series] ? item[colMap.series] : '';
+        const num = colMap.series_num && item[colMap.series_num] ? '#' + item[colMap.series_num] : '';
+        const rawStatus = colMap.status && item[colMap.status] ? item[colMap.status] : 'Wishlist';
+        const owned = isItemOwned(rawStatus);
         return `
-          <div class="book-card ${isOwned ? 'owned' : ''}">
+          <div class="book-card ${owned ? 'owned' : ''}" onclick="openDetail(${idx})">
             <div class="book-title">${title}</div>
             <div class="book-meta">${[series, num, author].filter(Boolean).join(' • ')}</div>
             <div class="badge-row">
-              <span class="badge ${isOwned ? 'owned' : ''}">${status}</span>
-              ${adminPin ? `<button class="toggle-btn" onclick="toggleStatus('${id}', '${status}')">Mark ${isOwned ? 'Wishlist' : 'Owned'}</button>` : ''}
+              <span class="badge ${owned ? 'owned' : ''}">${owned ? 'Owned' : 'Wishlist'}</span>
+              <span style="font-size:0.8rem; color:#94a3b8;">Tap for details ›</span>
             </div>
           </div>`;
       }).join('');
     }
+
+    function openDetail(idx) {
+      activeBook = loadedItems[idx];
+      const title = activeBook[colMap.title] || 'Untitled';
+      const author = colMap.author ? (activeBook[colMap.author] || 'Unknown Author') : '';
+      const rawStatus = colMap.status ? (activeBook[colMap.status] || 'Wishlist') : 'Wishlist';
+      const owned = isItemOwned(rawStatus);
+
+      document.getElementById('dTitle').innerText = title;
+      document.getElementById('dSub').innerText = author;
+      document.getElementById('dNotes').value = colMap.notes ? (activeBook[colMap.notes] || '') : '';
+      document.getElementById('dToggleStatusBtn').innerText = owned ? 'Move to Wishlist' : 'Mark as Owned';
+
+      const fields = [
+        ['Status', owned ? 'Owned' : 'Wishlist'],
+        ['Sub-Series', colMap.series ? activeBook[colMap.series] : ''],
+        ['Series #', colMap.series_num ? activeBook[colMap.series_num] : ''],
+        ['Pub. Date', colMap.pub_date ? activeBook[colMap.pub_date] : ''],
+        ['ISBN', colMap.isbn ? activeBook[colMap.isbn] : ''],
+      ];
+      document.getElementById('dGrid').innerHTML = fields
+        .filter(([_, val]) => val !== null && val !== undefined && String(val).trim() !== '')
+        .map(([label, val]) => `<div class="detail-label">${label}</div><div>${val}</div>`)
+        .join('');
+
+      document.getElementById('detailModal').classList.add('open');
+    }
+
+    function closeDetail() {
+      document.getElementById('detailModal').classList.remove('open');
+      activeBook = null;
+    }
+
+    async function saveBookChanges(flipStatus) {
+      if (!adminPin) {
+        setPin();
+        if (!adminPin) return;
+      }
+      const id = activeBook[colMap.id] || activeBook._rowid;
+      const currentStatus = colMap.status ? (activeBook[colMap.status] || 'Wishlist') : 'Wishlist';
+      const owned = isItemOwned(currentStatus);
+      const nextStatus = flipStatus ? (owned ? 'Wishlist' : 'Owned') : (owned ? 'Owned' : 'Wishlist');
+      const notes = document.getElementById('dNotes').value;
+
+      const form = new URLSearchParams({ item_id: id, new_status: nextStatus, notes: notes, pin: adminPin });
+      const res = await fetch('/api/update-item', { method: 'POST', body: form });
+      if (res.status === 401) {
+        alert('Wrong Admin PIN. Tap Unlock Edit to enter the PIN set in Render.');
+        localStorage.removeItem('collectrek_pin');
+        adminPin = '';
+        updatePinButton();
+      } else if (res.ok) {
+        closeDetail();
+        loadItems();
+      } else {
+        alert('Could not save changes.');
+      }
+    }
+
+    function openScanner() {
+      document.getElementById('scanModal').classList.add('open');
+      document.getElementById('scanResult').innerText = 'Starting camera...';
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 140 } },
+        async (decodedText) => {
+          await closeScanner();
+          document.getElementById('searchInput').value = decodedText;
+          const res = await fetch(`/api/isbn/${encodeURIComponent(decodedText)}`);
+          const data = await res.json();
+          if (data.in_catalog) {
+            setView('all');
+          } else if (data.open_library && data.open_library.title) {
+            alert(`Not in your database yet!\\nOpen Library found: "${data.open_library.title}" (ISBN ${data.isbn})`);
+            loadItems();
+          } else {
+            alert(`Scanned ISBN ${data.isbn} — not found in your catalog.`);
+            loadItems();
+          }
+        },
+        () => {}
+      ).catch(err => {
+        document.getElementById('scanResult').innerText = 'Camera access blocked or unavailable: ' + err;
+      });
+    }
+
+    async function closeScanner() {
+      document.getElementById('scanModal').classList.remove('open');
+      if (html5QrCode) {
+        try { await html5QrCode.stop(); } catch (e) {}
+        html5QrCode = null;
+      }
+    }
+
     if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/static/sw.js'); }
     loadItems();
   </script>
