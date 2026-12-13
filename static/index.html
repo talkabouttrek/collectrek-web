@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CollecTrek - Printed Media</title>
+  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#0b0f19" />
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #141b2d;
+      --accent: #f59e0b;
+      --blue: #38bdf8;
+      --green: #22c55e;
+      --purple: #a855f7;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    header { background: #111827; padding: 14px 16px; border-bottom: 2px solid var(--accent); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    header h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.5px; color: var(--accent); }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+    .pin-btn { background: #1e293b; color: var(--muted); border: 1px solid #334155; padding: 7px 10px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
+    .pin-btn.unlocked { color: var(--green); border-color: var(--green); }
+    .scan-trigger { background: var(--accent); color: #000; border: none; padding: 8px 14px; border-radius: 999px; font-weight: 700; cursor: pointer; }
+    .nav-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px 16px; background: #0f172a; position: sticky; top: 0; z-index: 10; }
+    .tab-btn { background: var(--card); color: var(--text); border: 1px solid #334155; padding: 11px 6px; border-radius: 10px; font-weight: 700; font-size: 0.9rem; cursor: pointer; }
+    .tab-btn.active { background: var(--blue); color: #000; border-color: var(--blue); }
+    .filters { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .filters input, .filters select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: var(--card); color: var(--text); font-size: 0.95rem; }
+    .filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .stats-bar { padding: 4px 16px 10px; font-size: 0.85rem; color: var(--muted); }
+    .book-list { padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
+    .book-card { background: var(--card); border: 1px solid #1e293b; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .book-title { font-weight: 700; font-size: 1rem; color: #fff; }
+    .book-subtitle { font-size: 0.85rem; color: var(--blue); }
+    .book-meta { font-size: 0.85rem; color: var(--muted); }
+    .card-actions { display: flex; gap: 8px; margin-top: 6px; }
+    .btn-sm { flex: 1; padding: 9px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: var(--text); font-weight: 600; font-size: 0.84rem; cursor: pointer; }
+    .btn-sm.owned-active { background: var(--green); color: #000; border-color: var(--green); }
+    .btn-sm.wish-active { background: var(--purple); color: #fff; border-color: var(--purple); }
+    #scanner-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.92); z-index: 50; padding: 20px; flex-direction: column; align-items: center; justify-content: center; }
+    #reader { width: 100%; max-width: 400px; border-radius: 12px; overflow: hidden; }
+    .scan-controls { margin-top: 14px; display: flex; gap: 10px; width: 100%; max-width: 400px; }
+    .scan-controls select, .scan-controls button { flex: 1; padding: 12px; border-radius: 8px; font-weight: 700; border: none; }
+    #scan-toast { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: #1e293b; color: var(--green); font-weight: 600; text-align: center; max-width: 400px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>COLLECTREK // PRINT</h1>
+    <div class="header-actions">
+      <button class="pin-btn" id="pin-btn" onclick="promptPin()">PIN</button>
+      <button class="scan-trigger" onclick="openScanner()">Scan Book</button>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <button class="tab-btn active" id="tab-catalog" onclick="switchTab('catalog')">Master Catalog</button>
+    <button class="tab-btn" id="tab-owned" onclick="switchTab('owned')">My Collection</button>
+    <button class="tab-btn" id="tab-wishlist" onclick="switchTab('wishlist')">Wishlist</button>
+  </nav>
+
+  <section class="filters">
+    <input type="text" id="search-input" placeholder="Search title, author, series, or ISBN..." oninput="debouncedLoad()" />
+    <div class="filter-row">
+      <select id="series-select" onchange="loadBooks()">
+        <option value="">All Series</option>
+      </select>
+      <select id="author-select" onchange="loadBooks()">
+        <option value="">All Authors</option>
+      </select>
+    </div>
+  </section>
+
+  <div class="stats-bar" id="stats-bar">Loading printed media...</div>
+  <main class="book-list" id="book-list"></main>
+
+  <div id="scanner-modal">
+    <div id="reader"></div>
+    <div id="scan-toast">Point camera at book ISBN / UPC barcode</div>
+    <div class="scan-controls">
+      <select id="scan-target">
+        <option value="owned">Add to My Collection</option>
+        <option value="wishlist">Add to Wishlist</option>
+      </select>
+      <button style="background:#ef4444;color:#fff;" onclick="closeScanner()">Close</button>
+    </div>
+  </div>
+
+  <script>
+    let currentTab = 'catalog';
+    let html5QrCode = null;
+    let scanLock = false;
+    let debounceTimer = null;
+    let savedPin = localStorage.getItem('collectrek_pin') || '';
+
+    function updatePinBadge() {
+      const btn = document.getElementById('pin-btn');
+      if (savedPin) {
+        btn.textContent = 'PIN Saved';
+        btn.classList.add('unlocked');
+      } else {
+        btn.textContent = 'Set PIN';
+        btn.classList.remove('unlocked');
+      }
+    }
+
+    function promptPin() {
+      const entered = prompt('Enter Admin PIN to save changes to Turso:', savedPin || '1701');
+      if (entered !== null) {
+        savedPin = entered.trim();
+        localStorage.setItem('collectrek_pin', savedPin);
+        updatePinBadge();
+      }
+    }
+
+    function ensurePin() {
+      if (!savedPin) promptPin();
+      return savedPin;
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + tab).classList.add('active');
+      loadBooks();
+    }
+
+    function debouncedLoad() {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(loadBooks, 250);
+    }
+
+    async function loadFilters() {
+      try {
+        const res = await fetch('/api/filters');
+        const data = await res.json();
+        const sSel = document.getElementById('series-select');
+        const aSel = document.getElementById('author-select');
+        data.series.forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s; opt.textContent = s;
+          sSel.appendChild(opt);
+        });
+        data.authors.forEach(a => {
+          const opt = document.createElement('option');
+          opt.value = a; opt.textContent = a;
+          aSel.appendChild(opt);
+        });
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function loadBooks() {
+      const stats = document.getElementById('stats-bar');
+      try {
+        const q = document.getElementById('search-input').value;
+        const series = document.getElementById('series-select').value;
+        const author = document.getElementById('author-select').value;
+        const params = new URLSearchParams({ view: currentTab, q, series, author });
+
+        const res = await fetch('/api/items?' + params.toString());
+        if (!res.ok) {
+          stats.textContent = 'Error loading catalog (' + res.status + ')';
+          return;
+        }
+        const data = await res.json();
+        stats.textContent = `Showing ${data.count} printed media titles`;
+
+        const list = document.getElementById('book-list');
+        list.innerHTML = '';
+        data.items.forEach(b => {
+          const st = b.status;
+          const numBadge = b.series_num ? ` #${b.series_num}` : '';
+          const yearBadge = b.year ? ` (${b.year})` : '';
+          const subLine = b.subtitle ? `<div class="book-subtitle">${b.subtitle}</div>` : '';
+          const card = document.createElement('div');
+          card.className = 'book-card';
+          card.innerHTML = `
+            <div class="book-title">${b.title}${yearBadge}</div>
+            ${subLine}
+            <div class="book-meta">${b.series || 'Standalone'}${numBadge} • ${b.author || 'Unknown Author'} ${b.isbn ? '• ISBN: ' + b.isbn : ''}</div>
+            <div class="card-actions">
+              <button class="btn-sm ${st === 'owned' ? 'owned-active' : ''}" onclick="updateStatus(${b.id}, '${st === 'owned' ? 'catalog' : 'owned'}')">
+                ${st === 'owned' ? '✓ In Collection' : '+ Add to Collection'}
+              </button>
+              <button class="btn-sm ${st === 'wishlist' ? 'wish-active' : ''}" onclick="updateStatus(${b.id}, '${st === 'wishlist' ? 'catalog' : 'wishlist'}')">
+                ${st === 'wishlist' ? '★ On Wishlist' : '+ Wishlist'}
+              </button>
+            </div>
+          `;
+          list.appendChild(card);
+        });
+      } catch (err) {
+        stats.textContent = 'Connection error: ' + err.message;
+      }
+    }
+
+    async function updateStatus(bookId, newStatus) {
+      const pin = ensurePin();
+      if (!pin) return;
+      const form = new FormData();
+      form.append('item_id', bookId);
+      form.append('status', newStatus);
+      form.append('pin', pin);
+      const res = await fetch('/api/set-status', { method: 'POST', body: form });
+      if (res.status === 403) {
+        alert('Incorrect PIN. Tap PIN in the top bar to re-enter.');
+        savedPin = '';
+        localStorage.removeItem('collectrek_pin');
+        updatePinBadge();
+        return;
+      }
+      loadBooks();
+    }
+
+    function openScanner() {
+      const pin = ensurePin();
+      if (!pin) return;
+      document.getElementById('scanner-modal').style.display = 'flex';
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 260, height: 140 } },
+        async (decodedText) => {
+          if (scanLock) return;
+          scanLock = true;
+          const target = document.getElementById('scan-target').value;
+          const form = new FormData();
+          form.append('code', decodedText);
+          form.append('target_status', target);
+          form.append('pin', pin);
+
+          const res = await fetch('/api/scan-barcode', { method: 'POST', body: form });
+          const toast = document.getElementById('scan-toast');
+          if (res.status === 403) {
+            toast.textContent = 'Invalid PIN—close scanner and tap PIN button.';
+          } else {
+            const data = await res.json();
+            if (data.ok) {
+              toast.textContent = `${data.action === 'created' ? 'Added new' : 'Updated'}: ${data.book.title} → ${target.toUpperCase()}`;
+              loadBooks();
+            } else {
+              toast.textContent = 'Scan error: ' + (data.detail || 'Try again');
+            }
+          }
+          setTimeout(() => { scanLock = false; }, 2000);
+        }
+      ).catch(err => {
+        document.getElementById('scan-toast').textContent = 'Camera error: ' + err;
+      });
+    }
+
+    async function closeScanner() {
+      if (html5QrCode) {
+        await html5QrCode.stop();
+        html5QrCode.clear();
+      }
+      document.getElementById('scanner-modal').style.display = 'none';
+    }
+
+    updatePinBadge();
+    loadFilters();
+    loadBooks();
+  </script>
+</body>
+</html>
