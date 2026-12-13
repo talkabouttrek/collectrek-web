@@ -196,14 +196,13 @@ def add_item(
     turso_query(sql, insert_vals)
     return {"ok": True}
 
-
 @app.get("/api/isbn/{isbn}")
 def lookup_isbn(isbn: str):
     clean_isbn = isbn.replace("-", "").strip()
     local_match = None
     if COLS["isbn"]:
         rows = turso_query(
-            f'SELECT rowid AS _rowid, * FROM catalog_items WHERE REPLACE("{COLS["isbn"]}", "-", "") = ? LIMIT 1;',
+            f'SELECT rowid AS _rowid, * FROM catalog_items WHERE REPLACE(COALESCE("{COLS["isbn"]}", \'\'), \'-\', \'\') = ? LIMIT 1;',
             [clean_isbn],
         )
         if rows:
@@ -211,14 +210,14 @@ def lookup_isbn(isbn: str):
 
     ol_info = None
     try:
-        ol_resp = requests.get(f"https://openlibrary.org/isbn/{clean_isbn}.json", timeout=8)
+        ol_resp = requests.get(f"https://openlibrary.org/isbn/{clean_isbn}.json", timeout=5)
         if ol_resp.status_code == 200:
             raw = ol_resp.json()
             author_names = []
             for a in raw.get("authors", []):
                 key = a.get("key")
                 if key:
-                    a_resp = requests.get(f"https://openlibrary.org{key}.json", timeout=5)
+                    a_resp = requests.get(f"https://openlibrary.org{key}.json", timeout=3)
                     if a_resp.status_code == 200:
                         author_names.append(a_resp.json().get("name", ""))
             ol_info = {
@@ -586,7 +585,10 @@ def index():
       }
     }
 
+    let isLookingUp = false;
+
     function openScanner() {
+      isLookingUp = false;
       document.getElementById('scanModal').classList.add('open');
       document.getElementById('addFormBox').style.display = 'none';
       document.getElementById('scanResult').innerText = 'Starting camera...';
@@ -595,23 +597,37 @@ def index():
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 250, height: 140 } },
         async (decodedText) => {
+          if (isLookingUp) return;
+          isLookingUp = true;
           try { await html5QrCode.stop(); } catch (e) {}
-          document.getElementById('scanResult').innerText = `Scanned ${decodedText} â€” looking up...`;
-          const res = await fetch(`/api/isbn/${encodeURIComponent(decodedText)}`);
-          const data = await res.json();
+          document.getElementById('scanResult').innerText = `Scanned ${decodedText} — looking up...`;
 
-          if (data.in_catalog) {
-            closeScanner();
-            loadedItems = [data.in_catalog];
-            openDetail(0);
-          } else {
-            document.getElementById('scanResult').innerText = data.open_library && data.open_library.title
-              ? `Found on Open Library! Review details below and tap Add:`
-              : `ISBN ${data.isbn} not in your catalog yet. Enter details below to add it:`;
-            document.getElementById('newTitle').value = (data.open_library && data.open_library.title) || '';
-            document.getElementById('newAuthor').value = (data.open_library && data.open_library.author) || '';
-            document.getElementById('newPubDate').value = (data.open_library && data.open_library.pub_date) || '';
-            document.getElementById('newIsbn').value = data.isbn;
+          try {
+            const res = await fetch(`/api/isbn/${encodeURIComponent(decodedText)}`);
+            if (!res.ok) throw new Error(`Server returned ${res.status}`);
+            const data = await res.json();
+
+            if (data.in_catalog) {
+              closeScanner();
+              loadedItems = [data.in_catalog];
+              openDetail(0);
+            } else {
+              document.getElementById('scanResult').innerText = data.open_library && data.open_library.title
+                ? `Found on Open Library! Review details below and tap Add:`
+                : `ISBN ${data.isbn} not in your catalog yet. Enter details below to add it:`;
+              document.getElementById('newTitle').value = (data.open_library && data.open_library.title) || '';
+              document.getElementById('newAuthor').value = (data.open_library && data.open_library.author) || '';
+              document.getElementById('newPubDate').value = (data.open_library && data.open_library.pub_date) || '';
+              document.getElementById('newIsbn').value = data.isbn;
+              document.getElementById('addFormBox').style.display = 'block';
+            }
+          } catch (err) {
+            const cleanCode = decodedText.replace(/-/g, '').trim();
+            document.getElementById('scanResult').innerText = `Lookup failed (${err.message}). Enter details below to add ISBN ${cleanCode}:`;
+            document.getElementById('newTitle').value = '';
+            document.getElementById('newAuthor').value = '';
+            document.getElementById('newPubDate').value = '';
+            document.getElementById('newIsbn').value = cleanCode;
             document.getElementById('addFormBox').style.display = 'block';
           }
         },
