@@ -744,12 +744,20 @@ def index():
         return;
       }
       try {
-        qrScanner = new Html5Qrcode('reader');
+        const eanFormats = typeof Html5QrcodeSupportedFormats !== 'undefined'
+          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]
+          : undefined;
+        qrScanner = new Html5Qrcode('reader', eanFormats ? { formatsToSupport: eanFormats } : undefined);
         qrScanner.start(
           { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 250, height: 140 } },
+          { fps: 12, qrbox: { width: 260, height: 120 } },
           (decodedText) => {
-            document.getElementById('manualIsbn').value = decodedText;
+            const digits = decodedText.replace(/[^0-9]/g, '');
+            if (digits.length === 12 || (digits.length === 13 && !digits.startsWith('978') && !digits.startsWith('979'))) {
+              document.getElementById('scanMsg').textContent = `Ignored retail UPC (${digits}) — scan the 978 ISBN barcode (usually inside the front cover).`;
+              return;
+            }
+            document.getElementById('manualIsbn').value = digits;
             closeScannerCameraOnly();
             lookupIsbn();
           },
