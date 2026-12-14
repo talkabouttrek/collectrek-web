@@ -1,504 +1,386 @@
 ﻿import os
 import re
 import html
+import urllib.parse
 import requests
 from datetime import datetime
-from fastapi import FastAPI, Form, HTTPException
+from typing import Optional
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from dotenv import load_dotenv
 
 load_dotenv()
 
-TURSO_URL = os.getenv("TURSO_URL", "").replace("libsql://", "https://").rstrip("/")
-TURSO_TOKEN = os.getenv("TURSO_TOKEN", "")
-ADMIN_PIN = os.getenv("ADMIN_PIN", "1701")
+TURSO_URL = (os.getenv("TURSO_URL") or "").strip().replace("libsql://", "https://")
+TURSO_TOKEN = (os.getenv("TURSO_TOKEN") or "").strip()
+ADMIN_PIN = (os.getenv("ADMIN_PIN") or "1701").strip()
 
-app = FastAPI(title="CollecTrek Mobile")
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app = FastAPI(title="CollecTrek Web")
+if os.path.isdir("static"):
+    app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
-def turso_query(sql: str, args: list = None):
+def _turso_arg(val):
+    if val is None:
+        return {"type": "null"}
+    if isinstance(val, bool):
+        return {"type": "integer", "value": "1" if val else "0"}
+    if isinstance(val, int):
+        return {"type": "integer", "value": str(val)}
+    if isinstance(val, float):
+        return {"type": "float", "value": val}
+    return {"type": "text", "value": str(val)}
+
+
+def turso_exec(sql: str, params: list = None) -> list:
     if not TURSO_URL or not TURSO_TOKEN:
-        raise RuntimeError("Missing TURSO_URL or TURSO_TOKEN in environment variables.")
-
+        raise RuntimeError("Missing TURSO_URL or TURSO_TOKEN in environment")
     stmt = {"sql": sql}
-    if args:
-        stmt["args"] = [
-            {"type": "null"} if v is None
-            else {"type": "integer", "value": str(v)} if isinstance(v, int)
-            else {"type": "text", "value": str(v)}
-            for v in args
-        ]
-
+    if params:
+        stmt["args"] = [_turso_arg(p) for p in params]
+    payload = {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
     resp = requests.post(
         f"{TURSO_URL}/v2/pipeline",
-        json={"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]},
         headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+        json=payload,
         timeout=20,
     )
     resp.raise_for_status()
-    result = resp.json()["results"][0]
-    if result["type"] == "error":
-        raise RuntimeError(result["error"]["message"])
-
-    res_data = result["response"]["result"]
-    cols = [c["name"] for c in res_data["cols"]]
-    return [{col_name: cell.get("value") for col_name, cell in zip(cols, r)} for r in res_data["rows"]]
+    data = resp.json()
+    res0 = data["results"][0]
+    if res0.get("type") == "error":
+        raise RuntimeError(res0.get("error", {}).get("message", "Turso SQL error"))
+    exec_res = res0["response"]["result"]
+    cols = [c["name"] for c in exec_res.get("cols", [])]
+    rows = []
+    for raw_row in exec_res.get("rows", []):
+        row_dict = {}
+        for idx, cell in enumerate(raw_row):
+            val = cell.get("value") if cell.get("type") != "null" else None
+            if cell.get("type") == "integer" and val is not None:
+                try:
+                    val = int(val)
+                except ValueError:
+                    pass
+            row_dict[cols[idx]] = val
+        rows.append(row_dict)
+    return rows
 
 
 def detect_columns():
-    info = turso_query("PRAGMA table_info(catalog_items);")
-    col_names = [row["name"] for row in info]
-    lower_map = {c.lower().strip(): c for c in col_names}
-
-    def pick(candidates, fallback=None):
-        for cand in candidates:
-            if cand in lower_map:
-                return lower_map[cand]
-        for cand in candidates:
-            for low_name, orig_name in lower_map.items():
-                if cand in low_name:
-                    return orig_name
-        return fallback
-
+    try:
+        info = turso_exec("PRAGMA table_info(catalog_items);")
+        all_cols = [r["name"] for r in info]
+    except Exception:
+        all_cols = [
+            "id", "title", "creator", "series_era", "series_num", "pub_date",
+            "isbn", "publisher", "cover_artist", "page_count", "cover_url",
+            "description", "status", "notes"
+        ]
+    lower_map = {c.lower(): c for c in all_cols}
     return {
-        "all": col_names,
-        "id": pick(["id", "rowid"], "rowid"),
-        "title": pick(["title", "book_title", "name"], col_names[0]),
-        "author": pick(["creator", "author", "authors"]),
-        "series": pick(["series_era", "sub_series", "subseries", "series"]),
-        "series_num": pick(["series_num", "series_number", "number", "num", "#"]),
-        "pub_date": pick(["pub_date", "publication_date", "date", "year"]),
-        "status": pick(["status", "owned", "collection_status", "state", "have"]),
-        "notes": pick(["notes", "note", "comment"]),
-        "isbn": pick(["isbn", "isbn13", "isbn10", "upc"]),
-        "publisher": pick(["publisher"]),
-        "cover_artist": pick(["cover_artist"]),
-        "page_count": pick(["page_count"]),
-        "cover_url": pick(["cover_url"]),
-        "description": pick(["description"]),
+        "all": all_cols,
+        "id": lower_map.get("id", "rowid"),
+        "title": lower_map.get("title", "title"),
+        "creator": lower_map.get("creator", "creator"),
+        "series": lower_map.get("series_era", "series_era"),
+        "series_num": lower_map.get("series_num", "series_num"),
+        "pub_date": lower_map.get("pub_date", "pub_date"),
+        "isbn": lower_map.get("isbn", "isbn"),
+        "publisher": lower_map.get("publisher", ""),
+        "cover_artist": lower_map.get("cover_artist", ""),
+        "page_count": lower_map.get("page_count", ""),
+        "cover_url": lower_map.get("cover_url", ""),
+        "description": lower_map.get("description", ""),
+        "status": lower_map.get("status", "status"),
+        "notes": lower_map.get("notes", "notes"),
     }
 
 
 COLS = detect_columns()
 
 
-def is_owned_val(val) -> bool:
-    return str(val or "").strip().lower() in ("owned", "yes", "1", "true", "have")
-
-
-@app.get("/api/debug")
-def debug_schema():
-    sample = turso_query("SELECT rowid AS _rowid, * FROM catalog_items LIMIT 5;")
-    return {"detected_columns": COLS, "sample_rows": sample}
-
-
-@app.get("/api/filters")
-def get_filters():
-    """Returns distinct Series, Authors, and Cover Artists for dropdown menus."""
-    series_list = []
-    author_list = []
-    artist_list = []
-    if COLS["series"]:
-        rows = turso_query(f'SELECT DISTINCT TRIM("{COLS["series"]}") AS val FROM catalog_items WHERE "{COLS["series"]}" IS NOT NULL AND TRIM("{COLS["series"]}") != \'\' ORDER BY val ASC;')
-        series_list = [r["val"] for r in rows]
-    if COLS["author"]:
-        rows = turso_query(f'SELECT DISTINCT TRIM("{COLS["author"]}") AS val FROM catalog_items WHERE "{COLS["author"]}" IS NOT NULL AND TRIM("{COLS["author"]}") != \'\' ORDER BY val ASC;')
-        author_list = [r["val"] for r in rows]
-    if COLS["cover_artist"]:
-        rows = turso_query(f'SELECT DISTINCT TRIM("{COLS["cover_artist"]}") AS val FROM catalog_items WHERE "{COLS["cover_artist"]}" IS NOT NULL AND TRIM("{COLS["cover_artist"]}") != \'\' ORDER BY val ASC;')
-        artist_list = [r["val"] for r in rows]
-    return {"series": series_list, "authors": author_list, "artists": artist_list}
-
-
-def query_filtered_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", include_desc: bool = True):
+def query_filtered_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", include_desc: bool = False):
     if include_desc:
         select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
     else:
         lite_cols = [c for c in COLS["all"] if c.lower() != "description"]
         quoted = ", ".join(f'"{c}"' for c in lite_cols)
         select_expr = f"rowid AS _rowid, {quoted}" if COLS["id"] == "rowid" else quoted
-    where_clauses = []
+
+    where = []
     params = []
 
-    if COLS["status"]:
-        st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", \'\')))'
-        if view == "owned":
-            where_clauses.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
-        elif view == "wishlist":
-            where_clauses.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
+    st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", \'\')))'
+    if view == "owned":
+        where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
+    elif view == "wishlist":
+        where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
 
-    if series and COLS["series"]:
-        where_clauses.append(f'TRIM("{COLS["series"]}") = ?')
+    if series:
+        where.append(f'TRIM(COALESCE("{COLS["series"]}", \'\')) = ?')
         params.append(series)
-
-    if author and COLS["author"]:
-        where_clauses.append(f'TRIM("{COLS["author"]}") = ?')
+    if author:
+        where.append(f'TRIM(COALESCE("{COLS["creator"]}", \'\')) = ?')
         params.append(author)
-
     if artist and COLS["cover_artist"]:
-        where_clauses.append(f'TRIM("{COLS["cover_artist"]}") = ?')
+        where.append(f'TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) = ?')
         params.append(artist)
 
     if q.strip():
-        like_term = f"%{q.strip()}%"
-        search_fields = [
-            c for c in [
-                COLS["title"], COLS["author"], COLS["series"],
-                COLS["publisher"], COLS["cover_artist"],
-                COLS["isbn"], COLS["notes"], COLS["description"]
-            ] if c
-        ]
-        or_parts = [f'"{f}" LIKE ?' for f in search_fields]
-        where_clauses.append(f"({' OR '.join(or_parts)})")
-        params.extend([like_term] * len(search_fields))
+        like = f"%{q.strip().lower()}%"
+        search_fields = [COLS["title"], COLS["creator"], COLS["series"], COLS["isbn"], COLS["notes"]]
+        for opt in ("publisher", "cover_artist", "description"):
+            if COLS.get(opt):
+                search_fields.append(COLS[opt])
+        or_parts = [f'LOWER(COALESCE("{col}", \'\')) LIKE ?' for col in search_fields]
+        where.append(f"({' OR '.join(or_parts)})")
+        params.extend([like] * len(or_parts))
 
-    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-    order_col = COLS["pub_date"] or COLS["title"]
-    sql = f'SELECT {select_expr} FROM catalog_items {where_sql} ORDER BY "{order_col}" ASC;'
-    return turso_query(sql, params)
+    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    sql = (
+        f'SELECT {select_expr} FROM catalog_items {where_sql} '
+        f'ORDER BY COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
+    )
+    return turso_exec(sql, params)
+
+
+class StatusUpdate(BaseModel):
+    pin: str
+    status: str
+    notes: Optional[str] = None
+
+
+class NewBookPayload(BaseModel):
+    pin: str
+    title: str
+    creator: str = ""
+    series_era: str = "Scanned / Added"
+    series_num: str = ""
+    pub_date: str = ""
+    isbn: str = ""
+    publisher: str = ""
+    cover_artist: str = ""
+    page_count: Optional[int] = None
+    cover_url: str = ""
+    description: str = ""
+    status: str = "Owned"
+    notes: str = ""
+
+
+@app.get("/api/filters")
+def get_filters():
+    series_rows = turso_exec(
+        f'SELECT DISTINCT TRIM("{COLS["series"]}") AS v FROM catalog_items '
+        f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' ORDER BY v ASC;'
+    )
+    author_rows = turso_exec(
+        f'SELECT DISTINCT TRIM("{COLS["creator"]}") AS v FROM catalog_items '
+        f'WHERE TRIM(COALESCE("{COLS["creator"]}", \'\')) != \'\' ORDER BY v ASC;'
+    )
+    artists = []
+    if COLS["cover_artist"]:
+        artist_rows = turso_exec(
+            f'SELECT DISTINCT TRIM("{COLS["cover_artist"]}") AS v FROM catalog_items '
+            f'WHERE TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) != \'\' ORDER BY v ASC;'
+        )
+        artists = [r["v"] for r in artist_rows if r.get("v")]
+    return {
+        "series": [r["v"] for r in series_rows if r.get("v")],
+        "authors": [r["v"] for r in author_rows if r.get("v")],
+        "artists": artists,
+        "colMap": COLS,
+    }
 
 
 @app.get("/api/items")
 def get_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = ""):
     rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=False)
-    return {"cols": COLS, "items": rows}
+    return {"items": rows, "colMap": COLS}
 
 
 @app.get("/api/item/{item_id}")
 def get_single_item(item_id: str):
     where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-    rows = turso_query(f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {where_col} = ? LIMIT 1;", [item_id])
+    rows = turso_exec(f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {where_col} = ? LIMIT 1;", [item_id])
     if not rows:
         raise HTTPException(status_code=404, detail="Item not found")
     return {"item": rows[0]}
 
 
-@app.get("/print", response_class=HTMLResponse)
-def print_checklist(
-    q: str = "",
-    view: str = "all",
-    series: str = "",
-    author: str = "",
-    artist: str = "",
-    desc: int = 0,
-):
-    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=False)
-    include_desc = bool(desc)
-    timestamp = datetime.now().strftime("%B %d, %Y at %I:%M %p")
-
-    grouped = {}
-    for r in rows:
-        ser = (r.get(COLS["series"]) if COLS["series"] else "") or "Uncategorized / General"
-        grouped.setdefault(str(ser).strip(), []).append(r)
-
-    sections_html = []
-    for ser_name in sorted(grouped.keys()):
-        items = grouped[ser_name]
-        rows_html = []
-        for r in items:
-            owned = is_owned_val(r.get(COLS["status"]) if COLS["status"] else "")
-            box = "&#9745;" if owned else "&#9744;"
-            num = html.escape(str((r.get(COLS["series_num"]) if COLS["series_num"] else "") or ""))
-            title = html.escape(str((r.get(COLS["title"]) if COLS["title"] else "") or "Untitled"))
-            auth = html.escape(str((r.get(COLS["author"]) if COLS["author"] else "") or ""))
-            pub = html.escape(str((r.get(COLS["publisher"]) if COLS["publisher"] else "") or ""))
-            pdate = html.escape(str((r.get(COLS["pub_date"]) if COLS["pub_date"] else "") or ""))
-            isbn = html.escape(str((r.get(COLS["isbn"]) if COLS["isbn"] else "") or ""))
-            notes = html.escape(str((r.get(COLS["notes"]) if COLS["notes"] else "") or ""))
-            syn = html.escape(str((r.get(COLS["description"]) if COLS["description"] else "") or ""))
-
-            extras = []
-            if include_desc and syn:
-                short_syn = syn[:360] + ("..." if len(syn) > 360 else "")
-                extras.append(f'<div class="desc">{short_syn}</div>')
-            if notes:
-                extras.append(f'<div class="note">Note: {notes}</div>')
-
-            rows_html.append(
-                f"<tr>"
-                f"<td class='chk'>{box}</td>"
-                f"<td class='num'>{num}</td>"
-                f"<td><strong>{title}</strong>{''.join(extras)}</td>"
-                f"<td>{auth}</td>"
-                f"<td>{pub}</td>"
-                f"<td>{pdate}</td>"
-                f"<td class='isbn'>{isbn}</td>"
-                f"</tr>"
-            )
-        sections_html.append(
-            f"<h2>{html.escape(ser_name)} <span class='subcnt'>({len(items)} items)</span></h2>"
-            f"<table>"
-            f"<thead><tr><th>Have</th><th>#</th><th>Title</th><th>Author</th><th>Publisher</th><th>Date</th><th>ISBN</th></tr></thead>"
-            f"<tbody>{''.join(rows_html)}</tbody>"
-            f"</table>"
-        )
-
-    filter_parts = [f"View: <strong>{html.escape(view.upper())}</strong>"]
-    if series:
-        filter_parts.append(f"Series: <strong>{html.escape(series)}</strong>")
-    if author:
-        filter_parts.append(f"Author: <strong>{html.escape(author)}</strong>")
-    if artist:
-        filter_parts.append(f"Artist: <strong>{html.escape(artist)}</strong>")
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>CollecTrek Checklist - {html.escape(view.upper())}</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; color: #111; margin: 18px; font-size: 10pt; }}
-  .print-bar {{ background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }}
-  .print-bar button, .print-bar a {{ background: #0f172a; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; text-decoration: none; font-size: 0.9rem; cursor: pointer; }}
-  .print-bar a.secondary {{ background: #475569; }}
-  .header {{ border-bottom: 3px solid #111; padding-bottom: 8px; margin-bottom: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }}
-  .header h1 {{ margin: 0; font-size: 16pt; }}
-  .meta {{ font-size: 9pt; color: #444; }}
-  h2 {{ font-size: 11.5pt; background: #e2e8f0; padding: 5px 10px; margin: 16px 0 6px 0; border-left: 4px solid #0f172a; page-break-after: avoid; }}
-  .subcnt {{ font-weight: normal; font-size: 9pt; color: #334155; }}
-  table {{ width: 100%; border-collapse: collapse; margin-bottom: 10px; }}
-  th, td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; vertical-align: top; }}
-  th {{ font-size: 8.5pt; text-transform: uppercase; color: #334155; border-bottom: 2px solid #94a3b8; }}
-  td.chk {{ width: 32px; text-align: center; font-size: 12pt; }}
-  td.num {{ width: 36px; color: #475569; }}
-  td.isbn {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
-  .desc {{ font-size: 8.5pt; color: #334155; margin-top: 3px; line-height: 1.35; }}
-  .note {{ font-size: 8.5pt; color: #0f172a; font-style: italic; margin-top: 2px; }}
-  @media print {{
-    .print-bar {{ display: none; }}
-    body {{ margin: 8mm; }}
-    tr {{ page-break-inside: avoid; }}
-  }}
-</style>
-</head>
-<body>
-  <div class="print-bar">
-    <span><strong>{len(rows)} books</strong> ready to print or save as PDF.</span>
-    <div style="display:flex; gap:8px;">
-      <a class="secondary" href="/">Back to App</a>
-      <button onclick="window.print()">Print / Save PDF</button>
-    </div>
-  </div>
-  <div class="header">
-    <div>
-      <h1>CollecTrek - Star Trek Printed Media Checklist</h1>
-      <div class="meta">{" &bull; ".join(filter_parts)}</div>
-    </div>
-    <div class="meta">Generated {timestamp}<br>Total Listed: <strong>{len(rows)}</strong></div>
-  </div>
-  {''.join(sections_html) if sections_html else '<p>No books match this filter.</p>'}
-</body>
-</html>"""
-
-
-@app.post("/api/update-item")
-def update_item(
-    item_id: str = Form(...),
-    new_status: str = Form(...),
-    notes: str = Form(""),
-    pin: str = Form(...),
-):
-    if pin != ADMIN_PIN:
-        raise HTTPException(status_code=401, detail="Invalid Admin PIN")
-
+@app.post("/api/item/{item_id}/status")
+def update_item_status(item_id: str, body: StatusUpdate):
+    if body.pin.strip() != ADMIN_PIN:
+        raise HTTPException(status_code=403, detail="Invalid PIN")
     where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-    updates = []
-    params = []
-
-    if COLS["status"]:
-        updates.append(f'"{COLS["status"]}" = ?')
-        params.append(new_status)
-    if COLS["notes"]:
-        updates.append(f'"{COLS["notes"]}" = ?')
-        params.append(notes)
-
-    if not updates:
-        raise HTTPException(status_code=400, detail="No editable columns found")
-
-    try:
-        params.append(item_id)
-        sql = f'UPDATE catalog_items SET {", ".join(updates)} WHERE {where_col} = ?;'
-        turso_query(sql, params)
-
-        existing_copy = turso_query(
-            "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
-            [item_id],
-        )
-        if existing_copy:
-            turso_query(
-                "UPDATE user_copies SET status = ?, condition_notes = ? WHERE catalog_item_id = ?;",
-                [new_status, notes, item_id],
-            )
-        else:
-            item_rows = turso_query(
-                f"SELECT * FROM catalog_items WHERE {where_col} = ? LIMIT 1;",
-                [item_id],
-            )
-            isbn_val = ""
-            if item_rows and COLS["isbn"]:
-                isbn_val = (item_rows[0].get(COLS["isbn"]) or "").replace("-", "").strip()
-            turso_query(
-                "INSERT INTO user_copies (catalog_item_id, status, format_edition, isbn_upc, consumed, condition_notes) "
-                "VALUES (?, ?, 'Paperback', ?, 0, ?);",
-                [item_id, new_status, isbn_val, notes],
-            )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
+    sets = [f'"{COLS["status"]}" = ?']
+    params = [body.status]
+    if body.notes is not None:
+        sets.append(f'"{COLS["notes"]}" = ?')
+        params.append(body.notes)
+    params.append(item_id)
+    turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
     return {"ok": True}
 
 
-@app.post("/api/add-item")
-def add_item(
-    title: str = Form(...),
-    author: str = Form(""),
-    sub_series: str = Form("Scanned / Added"),
-    pub_date: str = Form(""),
-    isbn: str = Form(""),
-    publisher: str = Form(""),
-    page_count: str = Form(""),
-    cover_url: str = Form(""),
-    description: str = Form(""),
-    status: str = Form("Owned"),
-    pin: str = Form(...),
-):
-    if pin != ADMIN_PIN:
-        raise HTTPException(status_code=401, detail="Invalid Admin PIN")
+@app.post("/api/items")
+def create_item(body: NewBookPayload):
+    if body.pin.strip() != ADMIN_PIN:
+        raise HTTPException(status_code=403, detail="Invalid PIN")
+    col_values = {
+        COLS["title"]: body.title.strip(),
+        COLS["creator"]: body.creator.strip(),
+        COLS["series"]: body.series_era.strip() or "Scanned / Added",
+        COLS["series_num"]: body.series_num.strip(),
+        COLS["pub_date"]: body.pub_date.strip(),
+        COLS["isbn"]: re.sub(r"[^0-9Xx]", "", body.isbn or ""),
+        COLS["status"]: body.status.strip() or "Owned",
+        COLS["notes"]: body.notes.strip(),
+    }
+    if COLS["publisher"]:
+        col_values[COLS["publisher"]] = body.publisher.strip()
+    if COLS["cover_artist"]:
+        col_values[COLS["cover_artist"]] = body.cover_artist.strip()
+    if COLS["page_count"] and body.page_count is not None:
+        col_values[COLS["page_count"]] = body.page_count
+    if COLS["cover_url"]:
+        col_values[COLS["cover_url"]] = body.cover_url.strip()
+    if COLS["description"]:
+        col_values[COLS["description"]] = body.description.strip()
 
-    clean_isbn = isbn.replace("-", "").strip()
-    clean_pages = int(re.sub(r"[^0-9]", "", page_count)) if re.sub(r"[^0-9]", "", page_count or "") else None
+    if "media_type" in [c.lower() for c in COLS["all"]]:
+        col_values["media_type"] = "Book - Fiction"
 
-    insert_cols = []
-    insert_vals = []
-
-    if "media_type" in COLS["all"]:
-        insert_cols.append('"media_type"')
-        insert_vals.append("Book - Fiction")
-
-    mapping = [
-        (COLS["title"], title),
-        (COLS["author"], author),
-        (COLS["series"], sub_series),
-        (COLS["pub_date"], pub_date),
-        (COLS["isbn"], clean_isbn),
-        (COLS["publisher"], publisher),
-        (COLS["page_count"], clean_pages),
-        (COLS["cover_url"], cover_url),
-        (COLS["description"], description),
-        (COLS["status"], status),
-    ]
-    for col_name, val in mapping:
-        if col_name and val is not None and val != "":
-            insert_cols.append(f'"{col_name}"')
-            insert_vals.append(val)
-
-    placeholders = ", ".join(["?"] * len(insert_vals))
-    sql = f'INSERT INTO catalog_items ({", ".join(insert_cols)}) VALUES ({placeholders});'
-    try:
-        turso_query(sql, insert_vals)
-        created = turso_query("SELECT rowid AS _rowid, * FROM catalog_items ORDER BY rowid DESC LIMIT 1;")
-        if created:
-            new_id = created[0].get(COLS["id"]) or created[0].get("_rowid")
-            if new_id is not None:
-                turso_query(
-                    "INSERT INTO user_copies (catalog_item_id, status, format_edition, isbn_upc, consumed, condition_notes) "
-                    "VALUES (?, ?, 'Paperback', ?, 0, '');",
-                    [new_id, status, clean_isbn],
-                )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
+    cols_sql = ", ".join(f'"{k}"' for k in col_values.keys())
+    placeholders = ", ".join(["?"] * len(col_values))
+    turso_exec(f"INSERT INTO catalog_items ({cols_sql}) VALUES ({placeholders});", list(col_values.values()))
     return {"ok": True}
 
 
-@app.get("/api/isbn/{isbn}")
-def lookup_isbn(isbn: str):
-    clean_isbn = re.sub(r"[^0-9Xx]", "", isbn or "")
-    local_match = None
-    if COLS["isbn"]:
-        rows = turso_query(
-            f'SELECT rowid AS _rowid, * FROM catalog_items WHERE REPLACE(COALESCE("{COLS["isbn"]}", \'\'), \'-\', \'\') = ? LIMIT 1;',
-            [clean_isbn],
-        )
-        if rows:
-            local_match = rows[0]
+@app.get("/api/lookup/{isbn}")
+def lookup_isbn_metadata(isbn: str):
+    clean = re.sub(r"[^0-9Xx]", "", isbn or "")
+    if not clean:
+        raise HTTPException(status_code=400, detail="Invalid ISBN")
+    out = {"isbn": clean}
+    headers = {"User-Agent": "CollecTrek-Mobile/1.0"}
 
-    meta = {}
-    # 1. Google Books lookup
     try:
-        gb_resp = requests.get(
+        r = requests.get(
             "https://www.googleapis.com/books/v1/volumes",
-            params={"q": f"isbn:{clean_isbn}", "maxResults": 1},
-            timeout=6,
+            params={"q": f"isbn:{clean}", "maxResults": 1},
+            headers=headers,
+            timeout=8,
         )
-        if gb_resp.status_code == 200:
-            items = gb_resp.json().get("items") or []
+        if r.status_code == 200:
+            items = r.json().get("items") or []
             if items:
-                info = items[0].get("volumeInfo") or {}
-                imgs = info.get("imageLinks") or {}
+                vi = items[0].get("volumeInfo") or {}
+                imgs = vi.get("imageLinks") or {}
                 cov = (imgs.get("large") or imgs.get("medium") or imgs.get("thumbnail") or "").replace("&edge=curl", "")
                 if cov.startswith("http://"):
                     cov = "https://" + cov[7:]
-                meta.update({
-                    "title": (info.get("title") or "").strip(),
-                    "author": ", ".join(info.get("authors") or []),
-                    "pub_date": str(info.get("publishedDate") or "").strip(),
-                    "publisher": (info.get("publisher") or "").strip(),
-                    "page_count": str(info.get("pageCount") or "").strip(),
+                out.update({
+                    "title": (vi.get("title") or "").strip(),
+                    "creator": ", ".join(vi.get("authors") or []),
+                    "pub_date": str(vi.get("publishedDate") or "").strip(),
+                    "publisher": (vi.get("publisher") or "").strip(),
+                    "page_count": vi.get("pageCount"),
                     "cover_url": cov,
-                    "description": (info.get("description") or "").strip(),
-                    "isbn": clean_isbn,
+                    "description": (vi.get("description") or "").strip(),
                 })
     except Exception:
         pass
 
-    # 2. Open Library supplement/fallback
     try:
-        ol_resp = requests.get(f"https://openlibrary.org/isbn/{clean_isbn}.json", timeout=5)
-        if ol_resp.status_code == 200:
-            raw = ol_resp.json()
-            if not meta.get("title"):
-                meta["title"] = (raw.get("title") or "").strip()
-            if not meta.get("pub_date"):
-                meta["pub_date"] = str(raw.get("publish_date") or "").strip()
-            if not meta.get("publisher") and raw.get("publishers"):
-                meta["publisher"] = str(raw["publishers"][0]).strip()
-            if not meta.get("page_count") and raw.get("number_of_pages"):
-                meta["page_count"] = str(raw["number_of_pages"])
-            if not meta.get("author"):
-                author_names = []
-                for a in raw.get("authors", []):
+        r = requests.get(f"https://openlibrary.org/isbn/{clean}.json", headers=headers, timeout=7)
+        if r.status_code == 200:
+            d = r.json()
+            if not out.get("title"):
+                out["title"] = (d.get("title") or "").strip()
+            if not out.get("pub_date"):
+                out["pub_date"] = str(d.get("publish_date") or "").strip()
+            if not out.get("publisher") and d.get("publishers"):
+                out["publisher"] = str(d["publishers"][0]).strip()
+            if not out.get("page_count") and d.get("number_of_pages"):
+                out["page_count"] = d.get("number_of_pages")
+            if not out.get("creator"):
+                names = []
+                for a in d.get("authors") or []:
                     key = a.get("key")
                     if key:
-                        a_resp = requests.get(f"https://openlibrary.org{key}.json", timeout=3)
-                        if a_resp.status_code == 200:
-                            nm = (a_resp.json().get("name") or "").strip()
-                            if nm:
-                                author_names.append(nm)
-                meta["author"] = ", ".join(author_names)
-            if not meta.get("description"):
-                works = raw.get("works") or []
-                if works and works[0].get("key"):
-                    wr = requests.get(f"https://openlibrary.org{works[0]['key']}.json", timeout=4)
-                    if wr.status_code == 200:
-                        wd = wr.json().get("description")
-                        if isinstance(wd, dict):
-                            wd = wd.get("value", "")
-                        if isinstance(wd, str) and wd.strip():
-                            meta["description"] = wd.strip()
-            if not meta.get("cover_url"):
-                ol_cov = f"https://covers.openlibrary.org/b/isbn/{clean_isbn}-L.jpg?default=false"
-                cr = requests.head(ol_cov, timeout=4, allow_redirects=True)
-                if cr.status_code == 200:
-                    meta["cover_url"] = ol_cov
-            meta["isbn"] = clean_isbn
+                        ar = requests.get(f"https://openlibrary.org{key}.json", headers=headers, timeout=5)
+                        if ar.status_code == 200 and ar.json().get("name"):
+                            names.append(ar.json()["name"].strip())
+                out["creator"] = ", ".join(names)
+            if not out.get("cover_url"):
+                ol_cov = f"https://covers.openlibrary.org/b/isbn/{clean}-L.jpg?default=false"
+                hr = requests.head(ol_cov, headers=headers, timeout=5, allow_redirects=True)
+                if hr.status_code == 200:
+                    out["cover_url"] = ol_cov
     except Exception:
         pass
 
-    return {"isbn": clean_isbn, "in_catalog": local_match, "open_library": meta if meta else None}
+    return out
+
+
+@app.get("/print", response_class=HTMLResponse)
+def printable_checklist(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", desc: int = 0):
+    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=bool(desc))
+    grouped = {}
+    for r in rows:
+        ser = (r.get(COLS["series"]) or "Uncategorized").strip()
+        grouped.setdefault(ser, []).append(r)
+
+    blocks = []
+    for ser_name in sorted(grouped.keys()):
+        trs = []
+        for r in grouped[ser_name]:
+            st = str(r.get(COLS["status"]) or "").strip().lower()
+            chk = "&#9745;" if st in ("owned", "yes", "1", "true", "have") else "&#9744;"
+            num = html.escape(str(r.get(COLS["series_num"]) or ""))
+            title = html.escape(str(r.get(COLS["title"]) or ""))
+            creator = html.escape(str(r.get(COLS["creator"]) or ""))
+            pdate = html.escape(str(r.get(COLS["pub_date"]) or ""))
+            isbn = html.escape(str(r.get(COLS["isbn"]) or ""))
+            syn_html = ""
+            if desc and COLS["description"] and r.get(COLS["description"]):
+                raw_d = str(r[COLS["description"]]).strip()
+                short_d = html.escape(raw_d[:360] + ("..." if len(raw_d) > 360 else ""))
+                syn_html = f'<div class="syn">{short_d}</div>'
+            trs.append(
+                f"<tr><td class='c'>{chk}</td><td>{num}</td><td><strong>{title}</strong>{syn_html}</td>"
+                f"<td>{creator}</td><td>{pdate}</td><td class='m'>{isbn}</td></tr>"
+            )
+        blocks.append(
+            f"<h2>{html.escape(ser_name)} ({len(grouped[ser_name])})</h2>"
+            f"<table><thead><tr><th>Have</th><th>#</th><th>Title</th><th>Author</th><th>Date</th><th>ISBN</th></tr></thead>"
+            f"<tbody>{''.join(trs)}</tbody></table>"
+        )
+
+    stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CollecTrek Printable List</title>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #111; margin: 18px; font-size: 10pt; }}
+  .bar {{ background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px; border-radius: 6px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }}
+  .bar button {{ background: #0f172a; color: #fff; border: none; padding: 8px 14px; border-radius: 5px; font-weight: bold; }}
+  h1 {{ margin: 0 0 4px 0; font-size: 16pt; }}
+  h2 {{ background: #e2e8f0; padding: 5px 8px; font-size: 11pt; margin: 16px 0 6px 0; border-left: 4px solid #0f172a; }}
+  table {{ width: 100%; border-collapse: collapse; }}
+  th, td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; vertical-align: top; }}
+  td.c {{ width: 28px; text-align: center; font-size: 12pt; }}
+  td.m {{ font-family: monospace; font-size: 8.5pt; }}
+  .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
+  @media print {{ .bar {{ display: none; }} }}
+</style></head><body>
+  <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
+  <h1>CollecTrek Checklist</h1>
+  {''.join(blocks)}
+</body></html>"""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -506,163 +388,161 @@ def index():
     return """<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0b0f19" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>CollecTrek</title>
-  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#0b0f19">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <style>
-    :root { --bg: #0b0f19; --card: #151c2e; --accent: #f59e0b; --blue: #38bdf8; --green: #22c55e; --text: #f1f5f9; --muted: #94a3b8; }
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 80px; }
-    header { background: #111827; padding: 14px 16px; border-bottom: 2px solid var(--accent); display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
-    header h1 { margin: 0; font-size: 1.25rem; letter-spacing: 1px; color: var(--accent); }
-    .pin-btn { background: #1e293b; color: var(--blue); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
-    .pin-btn.unlocked { border-color: var(--green); color: var(--green); }
-    .container { padding: 14px; max-width: 640px; margin: auto; }
-    .nav-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
-    .nav-btn { background: var(--card); border: 1px solid #26314d; color: var(--text); padding: 12px 10px; border-radius: 12px; font-weight: 600; font-size: 0.92rem; text-align: center; cursor: pointer; }
-    .nav-btn.active { border-color: var(--accent); background: #1e263d; color: var(--accent); }
-    .nav-btn.print-nav { border-color: #38bdf8; color: #38bdf8; }
-    .filter-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 10px; }
-    select { width: 100%; padding: 9px 6px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: var(--text); font-size: 0.82rem; }
-    .search-row { display: flex; gap: 8px; margin-bottom: 12px; }
-    .search-box { flex: 1; padding: 12px 14px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: var(--text); font-size: 1rem; }
-    .scan-btn { background: var(--accent); color: #0b0f19; border: none; border-radius: 10px; padding: 0 14px; font-weight: 700; font-size: 0.9rem; cursor: pointer; white-space: nowrap; }
-    .book-card { background: var(--card); border-radius: 12px; padding: 12px; margin-bottom: 10px; border-left: 4px solid var(--blue); cursor: pointer; display: flex; gap: 12px; align-items: flex-start; }
-    .book-card.owned { border-left-color: var(--green); }
-    .card-thumb { width: 52px; height: 78px; object-fit: cover; border-radius: 6px; background: #0f172a; flex-shrink: 0; border: 1px solid #26314d; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0b0f19; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    header { background: #111827; border-bottom: 2px solid #f59e0b; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
+    header h1 { margin: 0; font-size: 1.15rem; color: #f59e0b; letter-spacing: 0.5px; }
+    .hdr-btns { display: flex; gap: 6px; }
+    button { background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 7px 11px; font-weight: 600; font-size: 0.84rem; cursor: pointer; }
+    button.primary { background: #f59e0b; color: #0b0f19; border: none; }
+    button.green { background: #22c55e; color: #0b0f19; border: none; }
+    button.blue { background: #38bdf8; color: #0b0f19; border: none; }
+    button.active { background: #f59e0b; color: #0b0f19; border-color: #f59e0b; }
+    .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    input, select, textarea { background: #151c2e; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; width: 100%; }
+    .filters select { flex: 1; min-width: 110px; }
+    #statsBar { font-size: 0.8rem; color: #38bdf8; font-weight: 600; padding: 2px 2px; }
+    #results { padding: 10px 12px 70px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .card { background: #151c2e; border: 1px solid #26314d; border-radius: 10px; padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+    .thumb { width: 46px; height: 70px; border-radius: 5px; object-fit: cover; background: #0b0f19; border: 1px solid #334155; flex-shrink: 0; }
     .card-body { flex: 1; min-width: 0; }
-    .book-title { font-weight: 700; font-size: 1.02rem; margin-bottom: 3px; }
-    .book-meta { font-size: 0.83rem; color: var(--muted); margin-bottom: 6px; }
-    .badge-row { display: flex; justify-content: space-between; align-items: center; }
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; background: #1e293b; color: var(--blue); }
-    .badge.owned { background: rgba(34, 197, 94, 0.15); color: var(--green); }
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 50; align-items: flex-end; justify-content: center; }
-    .modal-backdrop.open { display: flex; }
-    .modal-sheet { background: #111827; width: 100%; max-width: 640px; border-top: 2px solid var(--accent); border-radius: 18px 18px 0 0; padding: 18px; max-height: 90vh; overflow-y: auto; }
-    .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
-    .close-btn { background: #1e293b; color: var(--text); border: none; border-radius: 8px; padding: 6px 12px; font-size: 1rem; cursor: pointer; }
-    .detail-hero { display: flex; gap: 14px; margin-bottom: 12px; align-items: flex-start; }
-    .detail-cover { width: 105px; max-height: 160px; object-fit: cover; border-radius: 8px; border: 1px solid #334155; background: #151c2e; flex-shrink: 0; }
-    .detail-grid { flex: 1; display: grid; grid-template-columns: 95px 1fr; gap: 6px; font-size: 0.86rem; background: var(--card); padding: 10px; border-radius: 10px; }
-    .detail-label { color: var(--muted); font-weight: 600; }
-    .synopsis-box { background: var(--card); border-left: 3px solid var(--blue); padding: 10px 12px; border-radius: 8px; font-size: 0.88rem; line-height: 1.45; color: #e2e8f0; margin-bottom: 12px; max-height: 170px; overflow-y: auto; white-space: pre-wrap; }
-    input.field-in, textarea { width: 100%; background: #1e293b; color: var(--text); border: 1px solid #334155; border-radius: 10px; padding: 10px; font-size: 0.95rem; margin-bottom: 10px; }
-    textarea { min-height: 70px; }
-    .action-row { display: flex; gap: 10px; }
-    .primary-btn { flex: 1; background: var(--accent); color: #0b0f19; border: none; padding: 12px; border-radius: 10px; font-weight: 700; font-size: 0.95rem; cursor: pointer; }
-    .secondary-btn { flex: 1; background: var(--green); color: #0b0f19; border: none; padding: 12px; border-radius: 10px; font-weight: 700; font-size: 0.95rem; cursor: pointer; }
-    #reader { width: 100%; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
-    .load-more-btn { width: 100%; background: #1e293b; color: var(--accent); border: 1px solid var(--accent); padding: 12px; border-radius: 10px; font-weight: 700; margin-top: 8px; cursor: pointer; }
+    .card-title { font-weight: 700; font-size: 0.96rem; color: #f8fafc; margin-bottom: 3px; }
+    .card-meta { font-size: 0.8rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { font-size: 0.72rem; font-weight: 700; padding: 3px 7px; border-radius: 999px; flex-shrink: 0; }
+    .badge.owned { background: rgba(34,197,94,0.18); color: #4ade80; border: 1px solid #22c55e; }
+    .badge.wish { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid #f59e0b; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 50; overflow-y: auto; padding: 16px 12px; }
+    .modal.open { display: block; }
+    .sheet { background: #111827; border: 1px solid #334155; border-radius: 14px; max-width: 520px; margin: 0 auto; padding: 16px; }
+    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .sheet-top h2 { margin: 0; font-size: 1.05rem; color: #f59e0b; }
+    .detail-head { display: flex; gap: 12px; margin-bottom: 12px; }
+    .detail-cover { width: 92px; height: 140px; border-radius: 7px; object-fit: cover; background: #0b0f19; border: 1px solid #334155; flex-shrink: 0; }
+    .syn-box { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; font-size: 0.86rem; line-height: 1.45; color: #cbd5e1; margin: 10px 0; max-height: 180px; overflow-y: auto; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+    .field { margin-bottom: 8px; }
+    .field label { display: block; font-size: 0.78rem; color: #94a3b8; margin-bottom: 3px; }
   </style>
 </head>
 <body>
   <header>
     <h1>COLLECTREK</h1>
-    <button class="pin-btn" id="pinBtn" onclick="setPin()">Unlock Edit</button>
+    <div class="hdr-btns">
+      <button onclick="openPrintableList()">Print</button>
+      <button class="blue" onclick="openScanner()">Scan ISBN</button>
+      <button id="pinBtn" onclick="promptPin()">Unlock Edit</button>
+    </div>
   </header>
 
-  <div class="container">
-    <div class="nav-grid">
-      <button class="nav-btn active" id="btn-all" onclick="setView('all')">Master Catalog</button>
-      <button class="nav-btn" id="btn-owned" onclick="setView('owned')">My Collection</button>
-      <button class="nav-btn" id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
-      <button class="nav-btn print-nav" onclick="openPrintableList()">Print / Save PDF</button>
+  <div class="controls">
+    <div class="row">
+      <button id="btn-all" class="active" onclick="setView('all')">All</button>
+      <button id="btn-owned" onclick="setView('owned')">Owned</button>
+      <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
+      <button class="green" onclick="openAddModal()">+ Add</button>
     </div>
-
-    <div class="filter-row">
-      <select id="seriesFilter" onchange="loadItems()"><option value="">All Series</option></select>
+    <input id="searchInput" type="search" placeholder="Search title, author, cover artist, series, ISBN..." oninput="debouncedLoad()">
+    <div class="row filters">
+      <select id="seriesFilter" onchange="loadItems()"><option value="">All Sub-Series</option></select>
       <select id="authorFilter" onchange="loadItems()"><option value="">All Authors</option></select>
       <select id="artistFilter" onchange="loadItems()"><option value="">All Cover Artists</option></select>
     </div>
-
-    <div class="search-row">
-      <input type="search" id="searchInput" class="search-box" placeholder="Search title, author, artist, publisher, synopsis..." oninput="loadItems()" />
-      <button class="scan-btn" onclick="openScanner()">Scan ISBN</button>
-    </div>
-
-    <div id="countLabel" style="font-size:0.82rem; color:#94a3b8; margin-bottom:8px;"></div>
-    <div id="results">Loading catalog...</div>
-    <button id="loadMoreBtn" class="load-more-btn" style="display:none;" onclick="renderMore()">Load More Books</button>
+    <div id="statsBar">Connecting to Turso...</div>
   </div>
 
-  <!-- Book Detail Modal -->
-  <div class="modal-backdrop" id="detailModal" onclick="if(event.target===this) closeDetail()">
-    <div class="modal-sheet">
-      <div class="modal-header">
-        <div>
-          <div id="dTitle" style="font-size:1.18rem; font-weight:700; color:var(--accent);"></div>
-          <div id="dSub" style="font-size:0.9rem; color:var(--muted); margin-top:2px;"></div>
-        </div>
-        <button class="close-btn" onclick="closeDetail()">✕</button>
+  <div id="results">Loading catalog...</div>
+  <div style="text-align:center;padding-bottom:24px;">
+    <button id="loadMoreBtn" style="display:none;" onclick="renderMore()">Load More</button>
+  </div>
+
+  <!-- Detail Modal -->
+  <div id="detailModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-top">
+        <h2 id="dTitle">Book Details</h2>
+        <button onclick="closeModal('detailModal')">Close</button>
       </div>
-      <div class="detail-hero">
-        <img id="dCoverImg" class="detail-cover" src="" alt="Cover" style="display:none;" />
-        <div class="detail-grid" id="dGrid"></div>
+      <div class="detail-head">
+        <img id="dCover" class="detail-cover" src="" alt="" style="display:none;">
+        <div>
+          <div id="dAuthor" style="font-weight:700;margin-bottom:4px;"></div>
+          <div id="dSeries" style="font-size:0.84rem;color:#38bdf8;margin-bottom:4px;"></div>
+          <div id="dMeta" style="font-size:0.8rem;color:#94a3b8;line-height:1.4;"></div>
+        </div>
       </div>
       <div id="dSynopsisWrap" style="display:none;">
-        <div style="font-size:0.82rem; color:var(--blue); font-weight:700; margin-bottom:4px;">SYNOPSIS</div>
-        <div class="synopsis-box" id="dSynopsis"></div>
+        <div style="font-size:0.78rem;color:#f59e0b;font-weight:700;">SYNOPSIS</div>
+        <div id="dSynopsis" class="syn-box"></div>
       </div>
-      <label style="display:block; font-size:0.82rem; color:var(--muted); font-weight:700; margin-bottom:4px;">MY COLLECTION NOTES</label>
-      <textarea id="dNotes" placeholder="Condition, printing notes, signed copy, etc."></textarea>
-      <div class="action-row">
-        <button class="secondary-btn" id="dToggleStatusBtn" onclick="saveBookChanges(true)">Toggle Status</button>
-        <button class="primary-btn" onclick="saveBookChanges(false)">Save Notes</button>
+      <div class="field">
+        <label>My Notes</label>
+        <textarea id="dNotes" rows="2" placeholder="Edition, condition, signed copy..."></textarea>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button class="green" style="flex:1;" onclick="saveDetailStatus('Owned')">Mark Owned</button>
+        <button class="primary" style="flex:1;" onclick="saveDetailStatus('Wishlist')">Mark Wishlist</button>
       </div>
     </div>
   </div>
 
-  <!-- Barcode Scanner & Add-to-Collection Modal -->
-  <div class="modal-backdrop" id="scanModal" onclick="if(event.target===this) closeScanner()">
-    <div class="modal-sheet">
-      <div class="modal-header">
-        <div style="font-size:1.1rem; font-weight:700; color:var(--accent);">Scan Book Barcode (ISBN/UPC)</div>
-        <button class="close-btn" onclick="closeScanner()">✕</button>
+  <!-- Scanner & Add Modal -->
+  <div id="scanModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-top">
+        <h2>Scan Barcode / Add Book</h2>
+        <button onclick="closeScanner()">Close</button>
       </div>
       <div id="reader"></div>
-      <div id="scanResult" style="font-size:0.95rem; color:var(--text);">Point your camera at the barcode on the back cover.</div>
-      <div id="addFormBox" style="display:none; margin-top:12px; border-top:1px solid #334155; padding-top:12px;">
-        <div style="font-weight:700; color:var(--green); margin-bottom:8px;">Add New Book to Collection</div>
-        <input id="newTitle" class="field-in" placeholder="Book Title" />
-        <input id="newAuthor" class="field-in" placeholder="Author" />
-        <input id="newSeries" class="field-in" placeholder="Sub-Series (e.g., TOS, TNG, Reference)" />
-        <input id="newPublisher" class="field-in" placeholder="Publisher (e.g., Pocket Books)" />
-        <input id="newPubDate" class="field-in" placeholder="Pub. Date (e.g., 1994)" />
-        <input id="newIsbn" class="field-in" placeholder="ISBN / UPC" />
-        <input type="hidden" id="newPages" />
-        <input type="hidden" id="newCoverUrl" />
-        <textarea id="newDescription" placeholder="Synopsis / Description"></textarea>
-        <div class="action-row">
-          <button class="secondary-btn" onclick="submitNewBook('Owned')">+ Add to My Collection</button>
-          <button class="primary-btn" onclick="submitNewBook('Wishlist')">+ Add to Wishlist</button>
-        </div>
+      <div class="row" style="margin-bottom:10px;">
+        <input id="manualIsbn" placeholder="Enter or scan ISBN / UPC..." style="flex:1;">
+        <button class="blue" onclick="lookupIsbn()">Lookup</button>
+      </div>
+      <div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
+      <div class="field"><label>Title</label><input id="addTitle"></div>
+      <div class="field"><label>Author</label><input id="addCreator"></div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label>Sub-Series</label><input id="addSeries" value="Scanned / Added"></div>
+        <div class="field" style="width:90px;"><label>#</label><input id="addNum"></div>
+      </div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label>Publisher</label><input id="addPublisher"></div>
+        <div class="field" style="width:110px;"><label>Pub Date</label><input id="addPubDate"></div>
+      </div>
+      <div class="field"><label>Cover URL</label><input id="addCoverUrl"></div>
+      <div class="field"><label>Synopsis</label><textarea id="addDesc" rows="2"></textarea></div>
+      <div class="row" style="margin-top:10px;">
+        <button class="green" style="flex:1;" onclick="submitNewBook('Owned')">+ Add to Owned</button>
+        <button class="primary" style="flex:1;" onclick="submitNewBook('Wishlist')">+ Add to Wishlist</button>
       </div>
     </div>
   </div>
 
   <script>
     let currentView = 'all';
-    let adminPin = localStorage.getItem('collectrek_pin') || '';
-    let loadedItems = [];
+    let allItems = [];
     let renderedCount = 0;
-    const PAGE_SIZE = 100;
     let colMap = {};
     let activeBook = null;
-    let html5QrCode = null;
-    let isLookingUp = false;
+    let adminPin = localStorage.getItem('collectrek_pin') || '';
+    let searchTimer = null;
+    let qrScanner = null;
 
     function updatePinButton() {
       const btn = document.getElementById('pinBtn');
-      if (adminPin) { btn.innerText = 'Edit Unlocked'; btn.classList.add('unlocked'); }
-      else { btn.innerText = 'Unlock Edit'; btn.classList.remove('unlocked'); }
+      btn.textContent = adminPin ? 'Unlocked' : 'Unlock Edit';
+      if (adminPin) btn.classList.add('green'); else btn.classList.remove('green');
     }
-    updatePinButton();
 
-    function setPin() {
-      const p = prompt('Enter Admin PIN (default 1701 unless changed in Render):', adminPin);
+    function promptPin() {
+      const p = prompt('Enter Admin PIN to enable editing:', adminPin || '');
       if (p !== null) {
         adminPin = p.trim();
         localStorage.setItem('collectrek_pin', adminPin);
@@ -682,7 +562,7 @@ def index():
       const series = document.getElementById('seriesFilter').value;
       const author = document.getElementById('authorFilter').value;
       const artist = document.getElementById('artistFilter').value;
-      const includeDesc = confirm("Include book synopses/descriptions on the printable checklist?\n\nOK = Yes (Annotated List)\nCancel = No (Compact Bookstore Hunt List)") ? 1 : 0;
+      const includeDesc = confirm('Include book synopses on the printable checklist? OK = Yes, Cancel = Compact List') ? 1 : 0;
       const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
       window.location.href = url;
     }
@@ -692,40 +572,50 @@ def index():
       return ['owned', 'yes', '1', 'true', 'have'].includes(s);
     }
 
+    function debouncedLoad() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadItems, 260);
+    }
+
     async function loadFilters() {
-      const res = await fetch('/api/filters');
-      const data = await res.json();
-      const sSel = document.getElementById('seriesFilter');
-      data.series.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
-      const aSel = document.getElementById('authorFilter');
-      data.authors.forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; aSel.appendChild(o); });
-      const artSel = document.getElementById('artistFilter');
-      (data.artists || []).forEach(ar => { const o = document.createElement('option'); o.value = ar; o.textContent = ar; artSel.appendChild(o); });
+      try {
+        const res = await fetch('/api/filters');
+        if (!res.ok) return;
+        const data = await res.json();
+        colMap = data.colMap || colMap;
+        const sSel = document.getElementById('seriesFilter');
+        (data.series || []).forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
+        const aSel = document.getElementById('authorFilter');
+        (data.authors || []).forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; aSel.appendChild(o); });
+        const artSel = document.getElementById('artistFilter');
+        (data.artists || []).forEach(ar => { const o = document.createElement('option'); o.value = ar; o.textContent = ar; artSel.appendChild(o); });
+      } catch (e) {
+        console.warn('Filter warning:', e);
+      }
     }
 
     async function loadItems() {
       const container = document.getElementById('results');
+      container.innerHTML = 'Loading catalog...';
       try {
-      const q = document.getElementById('searchInput').value;
-      const series = document.getElementById('seriesFilter').value;
-      const author = document.getElementById('authorFilter').value;
-      const artist = document.getElementById('artistFilter').value;
-      const res = await fetch(`/api/items?view=${currentView}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
-      const data = await res.json();
-      colMap = data.cols;
-      loadedItems = data.items;
-      renderedCount = 0;
+        const q = document.getElementById('searchInput').value;
+        const series = document.getElementById('seriesFilter').value;
+        const author = document.getElementById('authorFilter').value;
+        const artist = document.getElementById('artistFilter').value;
+        const res = await fetch(`/api/items?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
+        if (!res.ok) {
+          const txt = await res.text();
+          throw new Error(`HTTP ${res.status}: ${txt.slice(0, 180)}`);
+        }
+        const data = await res.json();
+        allItems = data.items || [];
+        colMap = data.colMap || colMap;
+        renderedCount = 0;
+        container.innerHTML = '';
 
-      document.getElementById('countLabel').innerText = `Showing ${loadedItems.length} books (${currentView.toUpperCase()})`;
-      const container = document.getElementById('results');
-      container.innerHTML = '';
-
-      if (!loadedItems.length) {
-        container.innerHTML = '<p style="color:#94a3b8;text-align:center;">No matching books found.</p>';
-        document.getElementById('loadMoreBtn').style.display = 'none';
-        return;
-      }
-      renderMore();
+        const ownedCnt = allItems.filter(it => isItemOwned(it[colMap.status])).length;
+        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned in view: ${ownedCnt}`;
+        renderMore();
       } catch (err) {
         container.innerHTML = `<div style="background:#1e293b;border:1px solid #ef4444;color:#fca5a5;padding:12px;border-radius:10px;"><strong>Catalog Load Error:</strong> ${err.message}</div>`;
       }
@@ -733,71 +623,73 @@ def index():
 
     function renderMore() {
       const container = document.getElementById('results');
-      const slice = loadedItems.slice(renderedCount, renderedCount + PAGE_SIZE);
-      const html = slice.map((item, offset) => {
+      const slice = allItems.slice(renderedCount, renderedCount + 80);
+      slice.forEach((item, offset) => {
         const idx = renderedCount + offset;
+        const owned = isItemOwned(item[colMap.status]);
         const title = item[colMap.title] || 'Untitled';
-        const author = colMap.author && item[colMap.author] ? item[colMap.author] : '';
-        const series = colMap.series && item[colMap.series] ? item[colMap.series] : '';
-        const num = colMap.series_num && item[colMap.series_num] ? '#' + item[colMap.series_num] : '';
-        const cover = colMap.cover_url && item[colMap.cover_url] ? item[colMap.cover_url] : '';
-        const rawStatus = colMap.status && item[colMap.status] ? item[colMap.status] : 'Wishlist';
-        const owned = isItemOwned(rawStatus);
-        const thumbHtml = cover ? `<img class="card-thumb" src="${cover}" loading="lazy" alt="" onerror="this.style.display='none'" />` : '';
-        return `
-          <div class="book-card ${owned ? 'owned' : ''}" onclick="openDetail(${idx})">
-            ${thumbHtml}
-            <div class="card-body">
-              <div class="book-title">${title}</div>
-              <div class="book-meta">${[series, num, author].filter(Boolean).join(' • ')}</div>
-              <div class="badge-row">
-                <span class="badge ${owned ? 'owned' : ''}">${owned ? 'Owned' : 'Wishlist'}</span>
-                <span style="font-size:0.78rem; color:#94a3b8;">Details ›</span>
-              </div>
-            </div>
-          </div>`;
-      }).join('');
-      container.insertAdjacentHTML('beforeend', html);
+        const author = item[colMap.creator] || '';
+        const series = item[colMap.series] || '';
+        const num = item[colMap.series_num] ? ` #${item[colMap.series_num]}` : '';
+        const artist = colMap.cover_artist && item[colMap.cover_artist] ? ` • Art: ${item[colMap.cover_artist]}` : '';
+        const cov = colMap.cover_url ? (item[colMap.cover_url] || '') : '';
+
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.onclick = () => openDetail(idx);
+
+        if (cov) {
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.loading = 'lazy';
+          img.src = cov;
+          img.onerror = () => { img.style.display = 'none'; };
+          card.appendChild(img);
+        }
+
+        const body = document.createElement('div');
+        body.className = 'card-body';
+        body.innerHTML = `<div class="card-title">${escapeHtml(title)}</div>` +
+          `<div class="card-meta">${escapeHtml(series + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(artist)}</div>`;
+        card.appendChild(body);
+
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (owned ? 'owned' : 'wish');
+        badge.textContent = owned ? 'Owned' : 'Wishlist';
+        card.appendChild(badge);
+
+        container.appendChild(card);
+      });
       renderedCount += slice.length;
-      document.getElementById('loadMoreBtn').style.display = renderedCount < loadedItems.length ? 'block' : 'none';
+      document.getElementById('loadMoreBtn').style.display = renderedCount < allItems.length ? 'inline-block' : 'none';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
 
     function openDetail(idx) {
-      activeBook = loadedItems[idx];
-      const title = activeBook[colMap.title] || 'Untitled';
-      const author = colMap.author ? (activeBook[colMap.author] || 'Unknown Author') : '';
-      const rawStatus = colMap.status ? (activeBook[colMap.status] || 'Wishlist') : 'Wishlist';
-      const owned = isItemOwned(rawStatus);
+      activeBook = allItems[idx];
+      if (!activeBook) return;
+      document.getElementById('dTitle').textContent = activeBook[colMap.title] || 'Book Details';
+      document.getElementById('dAuthor').textContent = activeBook[colMap.creator] || 'Unknown Author';
+      const ser = activeBook[colMap.series] || '';
+      const num = activeBook[colMap.series_num] ? ` #${activeBook[colMap.series_num]}` : '';
+      document.getElementById('dSeries').textContent = ser + num;
 
-      document.getElementById('dTitle').innerText = title;
-      document.getElementById('dSub').innerText = author;
-      document.getElementById('dNotes').value = colMap.notes ? (activeBook[colMap.notes] || '') : '';
-      document.getElementById('dToggleStatusBtn').innerText = owned ? 'Move to Wishlist' : 'Mark as Owned';
+      const metaParts = [];
+      if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
+      if (colMap.publisher && activeBook[colMap.publisher]) metaParts.push(`Publisher: ${activeBook[colMap.publisher]}`);
+      if (activeBook[colMap.pub_date]) metaParts.push(`Published: ${activeBook[colMap.pub_date]}`);
+      if (colMap.page_count && activeBook[colMap.page_count]) metaParts.push(`Pages: ${activeBook[colMap.page_count]}`);
+      if (activeBook[colMap.isbn]) metaParts.push(`ISBN: ${activeBook[colMap.isbn]}`);
+      document.getElementById('dMeta').innerHTML = metaParts.map(escapeHtml).join('<br>');
 
-      const covUrl = colMap.cover_url ? (activeBook[colMap.cover_url] || '').trim() : '';
-      const covImg = document.getElementById('dCoverImg');
-      if (covUrl) {
-        covImg.src = covUrl;
-        covImg.style.display = 'block';
-      } else {
-        covImg.style.display = 'none';
-      }
+      const cov = colMap.cover_url ? (activeBook[colMap.cover_url] || '') : '';
+      const img = document.getElementById('dCover');
+      if (cov) { img.src = cov; img.style.display = 'block'; } else { img.style.display = 'none'; }
 
-      const fields = [
-        ['Status', owned ? 'Owned' : 'Wishlist'],
-        ['Sub-Series', colMap.series ? activeBook[colMap.series] : ''],
-        ['Series #', colMap.series_num ? activeBook[colMap.series_num] : ''],
-        ['Publisher', colMap.publisher ? activeBook[colMap.publisher] : ''],
-        ['Cover Art', colMap.cover_artist ? activeBook[colMap.cover_artist] : ''],
-        ['Pages', colMap.page_count ? activeBook[colMap.page_count] : ''],
-        ['Pub. Date', colMap.pub_date ? activeBook[colMap.pub_date] : ''],
-        ['ISBN', colMap.isbn ? activeBook[colMap.isbn] : ''],
-      ];
-      document.getElementById('dGrid').innerHTML = fields
-        .filter(([_, val]) => val !== null && val !== undefined && String(val).trim() !== '')
-        .map(([label, val]) => `<div class="detail-label">${label}</div><div>${val}</div>`)
-        .join('');
-
+      document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
       const synWrap = document.getElementById('dSynopsisWrap');
       synWrap.style.display = 'none';
       document.getElementById('detailModal').classList.add('open');
@@ -810,7 +702,7 @@ def index():
             if (!d || !d.item || !activeBook) return;
             const fullSyn = (d.item[colMap.description] || '').trim();
             if (fullSyn) {
-              document.getElementById('dSynopsis').innerText = fullSyn;
+              document.getElementById('dSynopsis').textContent = fullSyn;
               synWrap.style.display = 'block';
             }
           })
@@ -818,133 +710,125 @@ def index():
       }
     }
 
-    function closeDetail() {
-      document.getElementById('detailModal').classList.remove('open');
-      activeBook = null;
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
     }
 
-    async function saveBookChanges(flipStatus) {
-      if (!adminPin) { setPin(); if (!adminPin) return; }
-      const id = activeBook[colMap.id] || activeBook._rowid;
-      const currentStatus = colMap.status ? (activeBook[colMap.status] || 'Wishlist') : 'Wishlist';
-      const owned = isItemOwned(currentStatus);
-      const nextStatus = flipStatus ? (owned ? 'Wishlist' : 'Owned') : (owned ? 'Owned' : 'Wishlist');
+    async function saveDetailStatus(newStatus) {
+      if (!activeBook) return;
+      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      const itemId = activeBook[colMap.id] || activeBook._rowid;
       const notes = document.getElementById('dNotes').value;
-
-      const form = new URLSearchParams({ item_id: id, new_status: nextStatus, notes: notes, pin: adminPin });
-      const res = await fetch('/api/update-item', { method: 'POST', body: form });
-      if (res.status === 401) {
-        alert('Wrong Admin PIN. Tap Unlock Edit to enter the PIN set in Render.');
-        localStorage.removeItem('collectrek_pin');
-        adminPin = '';
-        updatePinButton();
-      } else if (res.ok) {
-        closeDetail();
-        loadItems();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert('Could not save changes: ' + (err.detail || res.status));
+      const res = await fetch(`/api/item/${encodeURIComponent(itemId)}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: adminPin, status: newStatus, notes })
+      });
+      if (!res.ok) {
+        alert('Save failed — check your Admin PIN.');
+        return;
       }
+      closeModal('detailModal');
+      loadItems();
+    }
+
+    function openAddModal() {
+      document.getElementById('scanMsg').textContent = '';
+      document.getElementById('scanModal').classList.add('open');
     }
 
     function openScanner() {
-      isLookingUp = false;
-      document.getElementById('scanModal').classList.add('open');
-      document.getElementById('addFormBox').style.display = 'none';
-      document.getElementById('scanResult').innerText = 'Starting camera...';
-      html5QrCode = new Html5Qrcode("reader");
-      html5QrCode.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 250, height: 140 } },
-        async (decodedText) => {
-          if (isLookingUp) return;
-          isLookingUp = true;
-          try { await html5QrCode.stop(); } catch (e) {}
-          document.getElementById('scanResult').innerText = `Scanned ${decodedText} — looking up...`;
-
-          try {
-            const res = await fetch(`/api/isbn/${encodeURIComponent(decodedText)}`);
-            if (!res.ok) throw new Error(`Server returned ${res.status}`);
-            const data = await res.json();
-
-            if (data.in_catalog) {
-              closeScanner();
-              loadedItems = [data.in_catalog];
-              openDetail(0);
-            } else {
-              const info = data.open_library || {};
-              document.getElementById('scanResult').innerText = info.title
-                ? `Found metadata online! Review details below and tap Add:`
-                : `ISBN ${data.isbn} not in your catalog yet. Enter details below to add it:`;
-              document.getElementById('newTitle').value = info.title || '';
-              document.getElementById('newAuthor').value = info.author || '';
-              document.getElementById('newPublisher').value = info.publisher || '';
-              document.getElementById('newPubDate').value = info.pub_date || '';
-              document.getElementById('newIsbn').value = data.isbn;
-              document.getElementById('newPages').value = info.page_count || '';
-              document.getElementById('newCoverUrl').value = info.cover_url || '';
-              document.getElementById('newDescription').value = info.description || '';
-              document.getElementById('addFormBox').style.display = 'block';
-            }
-          } catch (err) {
-            const cleanCode = decodedText.replace(/-/g, '').trim();
-            document.getElementById('scanResult').innerText = `Lookup failed (${err.message}). Enter details below to add ISBN ${cleanCode}:`;
-            document.getElementById('newTitle').value = '';
-            document.getElementById('newAuthor').value = '';
-            document.getElementById('newPublisher').value = '';
-            document.getElementById('newPubDate').value = '';
-            document.getElementById('newIsbn').value = cleanCode;
-            document.getElementById('newPages').value = '';
-            document.getElementById('newCoverUrl').value = '';
-            document.getElementById('newDescription').value = '';
-            document.getElementById('addFormBox').style.display = 'block';
-          }
-        },
-        () => {}
-      ).catch(err => {
-        document.getElementById('scanResult').innerText = 'Camera unavailable: ' + err;
-      });
+      openAddModal();
+      if (typeof Html5Qrcode === 'undefined') {
+        document.getElementById('scanMsg').textContent = 'Camera library still loading — enter ISBN manually or retry in a second.';
+        return;
+      }
+      try {
+        qrScanner = new Html5Qrcode('reader');
+        qrScanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 250, height: 140 } },
+          (decodedText) => {
+            document.getElementById('manualIsbn').value = decodedText;
+            closeScannerCameraOnly();
+            lookupIsbn();
+          },
+          () => {}
+        ).catch(err => {
+          document.getElementById('scanMsg').textContent = 'Camera unavailable: ' + err;
+        });
+      } catch (e) {
+        document.getElementById('scanMsg').textContent = 'Scanner init notice: ' + e.message;
+      }
     }
 
-    async function submitNewBook(statusChoice) {
-      if (!adminPin) { setPin(); if (!adminPin) return; }
-      const title = document.getElementById('newTitle').value.trim();
-      if (!title) { alert('Please enter a book title.'); return; }
+    function closeScannerCameraOnly() {
+      if (qrScanner) {
+        qrScanner.stop().then(() => qrScanner.clear()).catch(() => {});
+        qrScanner = null;
+      }
+    }
 
-      const form = new URLSearchParams({
-        title: title,
-        author: document.getElementById('newAuthor').value.trim(),
-        sub_series: document.getElementById('newSeries').value.trim() || 'Scanned / Added',
-        publisher: document.getElementById('newPublisher').value.trim(),
-        pub_date: document.getElementById('newPubDate').value.trim(),
-        isbn: document.getElementById('newIsbn').value.trim(),
-        page_count: document.getElementById('newPages').value.trim(),
-        cover_url: document.getElementById('newCoverUrl').value.trim(),
-        description: document.getElementById('newDescription').value.trim(),
-        status: statusChoice,
-        pin: adminPin,
-      });
-      const res = await fetch('/api/add-item', { method: 'POST', body: form });
-      if (res.status === 401) {
-        alert('Wrong Admin PIN.');
-      } else if (res.ok) {
+    function closeScanner() {
+      closeScannerCameraOnly();
+      closeModal('scanModal');
+    }
+
+    async function lookupIsbn() {
+      const raw = document.getElementById('manualIsbn').value.replace(/[^0-9Xx]/g, '');
+      if (!raw) return;
+      const existingIdx = allItems.findIndex(it => String(it[colMap.isbn] || '').replace(/[^0-9Xx]/g, '') === raw);
+      if (existingIdx >= 0) {
         closeScanner();
-        loadItems();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert('Failed to add book: ' + (err.detail || res.status));
+        openDetail(existingIdx);
+        return;
+      }
+      document.getElementById('scanMsg').textContent = 'Searching Google Books & Open Library...';
+      try {
+        const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
+        const d = await res.json();
+        if (d.title) document.getElementById('addTitle').value = d.title;
+        if (d.creator) document.getElementById('addCreator').value = d.creator;
+        if (d.publisher) document.getElementById('addPublisher').value = d.publisher;
+        if (d.pub_date) document.getElementById('addPubDate').value = d.pub_date;
+        if (d.cover_url) document.getElementById('addCoverUrl').value = d.cover_url;
+        if (d.description) document.getElementById('addDesc').value = d.description;
+        document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online — enter details below.';
+      } catch (e) {
+        document.getElementById('scanMsg').textContent = 'Lookup error: ' + e.message;
       }
     }
 
-    async function closeScanner() {
-      document.getElementById('scanModal').classList.remove('open');
-      if (html5QrCode) {
-        try { await html5QrCode.stop(); } catch (e) {}
-        html5QrCode = null;
+    async function submitNewBook(status) {
+      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      const title = document.getElementById('addTitle').value.trim();
+      if (!title) { alert('Title is required.'); return; }
+      const res = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: adminPin,
+          title,
+          creator: document.getElementById('addCreator').value.trim(),
+          series_era: document.getElementById('addSeries').value.trim() || 'Scanned / Added',
+          series_num: document.getElementById('addNum').value.trim(),
+          publisher: document.getElementById('addPublisher').value.trim(),
+          pub_date: document.getElementById('addPubDate').value.trim(),
+          isbn: document.getElementById('manualIsbn').value.trim(),
+          cover_url: document.getElementById('addCoverUrl').value.trim(),
+          description: document.getElementById('addDesc').value.trim(),
+          status
+        })
+      });
+      if (!res.ok) {
+        alert('Could not add book — verify Admin PIN.');
+        return;
       }
+      closeScanner();
+      loadItems();
     }
 
-    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/static/sw.js'); }
+    updatePinButton();
     loadFilters();
     loadItems();
   </script>
