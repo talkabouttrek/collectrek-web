@@ -682,7 +682,7 @@ def index():
       const series = document.getElementById('seriesFilter').value;
       const author = document.getElementById('authorFilter').value;
       const artist = document.getElementById('artistFilter').value;
-      const includeDesc = confirm('Include book synopses/descriptions on the printable checklist?\n\nOK = Yes (Annotated List)\nCancel = No (Compact Bookstore Hunt List)') ? 1 : 0;
+      const includeDesc = confirm("Include book synopses/descriptions on the printable checklist?\n\nOK = Yes (Annotated List)\nCancel = No (Compact Bookstore Hunt List)") ? 1 : 0;
       const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
       window.location.href = url;
     }
