@@ -112,8 +112,13 @@ def get_filters():
     return {"series": series_list, "authors": author_list, "artists": artist_list}
 
 
-def query_filtered_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = ""):
-    select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
+def query_filtered_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", include_desc: bool = True):
+    if include_desc:
+        select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
+    else:
+        lite_cols = [c for c in COLS["all"] if c.lower() != "description"]
+        quoted = ", ".join(f'"{c}"' for c in lite_cols)
+        select_expr = f"rowid AS _rowid, {quoted}" if COLS["id"] == "rowid" else quoted
     where_clauses = []
     params = []
 
@@ -157,8 +162,17 @@ def query_filtered_items(q: str = "", view: str = "all", series: str = "", autho
 
 @app.get("/api/items")
 def get_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = ""):
-    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist)
+    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=False)
     return {"cols": COLS, "items": rows}
+
+
+@app.get("/api/item/{item_id}")
+def get_single_item(item_id: str):
+    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
+    rows = turso_query(f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {where_col} = ? LIMIT 1;", [item_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"item": rows[0]}
 
 
 @app.get("/print", response_class=HTMLResponse)
@@ -170,7 +184,7 @@ def print_checklist(
     artist: str = "",
     desc: int = 0,
 ):
-    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist)
+    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=False)
     include_desc = bool(desc)
     timestamp = datetime.now().strftime("%B %d, %Y at %I:%M %p")
 
@@ -497,7 +511,7 @@ def index():
   <meta name="theme-color" content="#0b0f19" />
   <title>CollecTrek</title>
   <link rel="manifest" href="/static/manifest.json" />
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <style>
     :root { --bg: #0b0f19; --card: #151c2e; --accent: #f59e0b; --blue: #38bdf8; --green: #22c55e; --text: #f1f5f9; --muted: #94a3b8; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -690,6 +704,8 @@ def index():
     }
 
     async function loadItems() {
+      const container = document.getElementById('results');
+      try {
       const q = document.getElementById('searchInput').value;
       const series = document.getElementById('seriesFilter').value;
       const author = document.getElementById('authorFilter').value;
@@ -710,6 +726,9 @@ def index():
         return;
       }
       renderMore();
+      } catch (err) {
+        container.innerHTML = `<div style="background:#1e293b;border:1px solid #ef4444;color:#fca5a5;padding:12px;border-radius:10px;"><strong>Catalog Load Error:</strong> ${err.message}</div>`;
+      }
     }
 
     function renderMore() {
@@ -779,16 +798,24 @@ def index():
         .map(([label, val]) => `<div class="detail-label">${label}</div><div>${val}</div>`)
         .join('');
 
-      const syn = colMap.description ? (activeBook[colMap.description] || '').trim() : '';
       const synWrap = document.getElementById('dSynopsisWrap');
-      if (syn) {
-        document.getElementById('dSynopsis').innerText = syn;
-        synWrap.style.display = 'block';
-      } else {
-        synWrap.style.display = 'none';
-      }
-
+      synWrap.style.display = 'none';
       document.getElementById('detailModal').classList.add('open');
+
+      const itemId = activeBook[colMap.id] || activeBook._rowid;
+      if (itemId && colMap.description) {
+        fetch(`/api/item/${encodeURIComponent(itemId)}`)
+          .then(r => r.ok ? r.json() : null)
+          .then(d => {
+            if (!d || !d.item || !activeBook) return;
+            const fullSyn = (d.item[colMap.description] || '').trim();
+            if (fullSyn) {
+              document.getElementById('dSynopsis').innerText = fullSyn;
+              synWrap.style.display = 'block';
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     function closeDetail() {
