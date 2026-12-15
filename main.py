@@ -259,6 +259,65 @@ def create_item(body: NewBookPayload):
     return {"ok": True}
 
 
+def isbn13_to_10(isbn13: str) -> str:
+    d = re.sub(r"[^0-9]", "", isbn13 or "")
+    if len(d) != 13 or not d.startswith("978"):
+        return ""
+    core = d[3:12]
+    total = sum((10 - i) * int(ch) for i, ch in enumerate(core))
+    rem = 11 - (total % 11)
+    chk = "0" if rem == 11 else ("X" if rem == 10 else str(rem))
+    return core + chk
+
+
+def isbn10_to_13(isbn10: str) -> str:
+    d = re.sub(r"[^0-9Xx]", "", isbn10 or "").upper()
+    if len(d) != 10:
+        return ""
+    core = "978" + d[:9]
+    total = sum((1 if i % 2 == 0 else 3) * int(ch) for i, ch in enumerate(core))
+    chk = (10 - (total % 10)) % 10
+    return core + str(chk)
+
+
+@app.get("/api/check_duplicate")
+def check_duplicate(isbn: str = "", title: str = ""):
+    clean = re.sub(r"[^0-9Xx]", "", isbn or "").upper()
+    candidates = set()
+    if clean:
+        candidates.add(clean)
+        if len(clean) == 13:
+            i10 = isbn13_to_10(clean)
+            if i10:
+                candidates.add(i10)
+        elif len(clean) == 10:
+            i13 = isbn10_to_13(clean)
+            if i13:
+                candidates.add(i13)
+
+    if candidates:
+        norm_sql = f"REPLACE(REPLACE(UPPER(TRIM(COALESCE(\"{COLS['isbn']}\", ''))), '-', ''), ' ', '')"
+        placeholders = ", ".join(["?"] * len(candidates))
+        matches = turso_exec(
+            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {norm_sql} IN ({placeholders}) LIMIT 5;",
+            list(candidates),
+        )
+        if matches:
+            return {"matches": matches, "matchedBy": "isbn"}
+
+    clean_t = re.sub(r"\(.*?\)", "", title or "").strip().lower()
+    clean_t = re.sub(r"^star trek:\s*", "", clean_t).strip()
+    if len(clean_t) >= 4:
+        matches = turso_exec(
+            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE LOWER(COALESCE(\"{COLS['title']}\", '')) LIKE ? LIMIT 5;",
+            [f"%{clean_t}%"],
+        )
+        if matches:
+            return {"matches": matches, "matchedBy": "title"}
+
+    return {"matches": [], "matchedBy": None}
+
+
 @app.get("/api/lookup/{isbn}")
 def lookup_isbn_metadata(isbn: str):
     clean = re.sub(r"[^0-9Xx]", "", isbn or "")
@@ -505,7 +564,7 @@ def index():
         <input id="manualIsbn" placeholder="Enter or scan ISBN / UPC..." style="flex:1;">
         <button class="blue" onclick="lookupIsbn()">Lookup</button>
       </div>
-      <div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
+      <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div><div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
       <div class="field"><label>Title</label><input id="addTitle"></div>
       <div class="field"><label>Author</label><input id="addCreator"></div>
       <div class="row">
@@ -734,7 +793,43 @@ def index():
 
     function openAddModal() {
       document.getElementById('scanMsg').textContent = '';
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'none';
+      alertBox.innerHTML = '';
       document.getElementById('scanModal').classList.add('open');
+    }
+
+    function openExistingMatch(itemObj) {
+      closeScanner();
+      const targetId = itemObj[colMap.id] || itemObj._rowid;
+      let idx = allItems.findIndex(it => (it[colMap.id] || it._rowid) == targetId);
+      if (idx < 0) {
+        allItems.unshift(itemObj);
+        idx = 0;
+      }
+      openDetail(idx);
+    }
+
+    function showDuplicateAlert(matches, matchedBy) {
+      const m = matches[0];
+      const owned = isItemOwned(m[colMap.status]);
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'block';
+      alertBox.style.background = owned ? 'rgba(34,197,94,0.18)' : 'rgba(245,158,11,0.18)';
+      alertBox.style.border = owned ? '2px solid #22c55e' : '2px solid #f59e0b';
+      alertBox.style.color = '#f8fafc';
+      const label = owned ? 'ALREADY OWNED IN YOUR COLLECTION' : 'ALREADY IN YOUR CATALOG (WISHLIST)';
+      const badgeColor = owned ? '#4ade80' : '#fbbf24';
+      const title = escapeHtml(m[colMap.title] || 'Untitled');
+      const author = escapeHtml(m[colMap.creator] || '');
+      const series = escapeHtml(m[colMap.series] || '');
+      const reason = matchedBy === 'isbn' ? 'Matched by ISBN' : 'Possible title match in catalog';
+      alertBox.innerHTML =
+        `<div style="font-weight:800;color:${badgeColor};margin-bottom:4px;">${label}</div>` +
+        `<div><strong>${title}</strong>${author ? ' — ' + author : ''}</div>` +
+        `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} • ${reason}</div>` +
+        `<button type="button" class="${owned ? 'green' : 'primary'}" style="width:100%;" id="openMatchBtn">View / Edit Existing Record (Avoid Duplicate)</button>`;
+      document.getElementById('openMatchBtn').onclick = () => openExistingMatch(m);
     }
 
     function openScanner() {
@@ -783,15 +878,27 @@ def index():
     }
 
     async function lookupIsbn() {
-      const raw = document.getElementById('manualIsbn').value.replace(/[^0-9Xx]/g, '');
+      const raw = document.getElementById('manualIsbn').value.replace(/[^0-9Xx]/g, '').toUpperCase();
       if (!raw) return;
-      const existingIdx = allItems.findIndex(it => String(it[colMap.isbn] || '').replace(/[^0-9Xx]/g, '') === raw);
-      if (existingIdx >= 0) {
-        closeScanner();
-        openDetail(existingIdx);
-        return;
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'none';
+      document.getElementById('scanMsg').textContent = 'Checking your full Turso catalog (ISBN-10 & ISBN-13)...';
+
+      try {
+        const dupRes = await fetch(`/api/check_duplicate?isbn=${encodeURIComponent(raw)}`);
+        if (dupRes.ok) {
+          const dupData = await dupRes.json();
+          if (dupData.matches && dupData.matches.length > 0 && dupData.matchedBy === 'isbn') {
+            document.getElementById('scanMsg').textContent = '';
+            showDuplicateAlert(dupData.matches, 'isbn');
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('Duplicate check warning:', e);
       }
-      document.getElementById('scanMsg').textContent = 'Searching Google Books & Open Library...';
+
+      document.getElementById('scanMsg').textContent = 'Not matched by ISBN — checking Google Books & Open Library...';
       try {
         const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
         const d = await res.json();
@@ -802,6 +909,16 @@ def index():
         if (d.cover_url) document.getElementById('addCoverUrl').value = d.cover_url;
         if (d.description) document.getElementById('addDesc').value = d.description;
         document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online — enter details below.';
+
+        if (d.title) {
+          const titleCheck = await fetch(`/api/check_duplicate?title=${encodeURIComponent(d.title)}`);
+          if (titleCheck.ok) {
+            const tData = await titleCheck.json();
+            if (tData.matches && tData.matches.length > 0) {
+              showDuplicateAlert(tData.matches, 'title');
+            }
+          }
+        }
       } catch (e) {
         document.getElementById('scanMsg').textContent = 'Lookup error: ' + e.message;
       }
