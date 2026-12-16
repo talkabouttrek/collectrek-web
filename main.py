@@ -77,7 +77,7 @@ def detect_columns():
         all_cols = [
             "id", "catalog_id", "title", "creator", "series_era", "sub_category",
             "parent_set", "series_num", "pub_date", "isbn", "publisher",
-            "cover_artist", "page_count", "cover_url", "description", "status", "notes"
+            "cover_artist", "page_count", "cover_url", "description", "status", "notes", "video_url"
         ]
     lower_map = {c.lower(): c for c in all_cols}
     return {
@@ -99,6 +99,7 @@ def detect_columns():
         "description": lower_map.get("description", ""),
         "status": lower_map.get("status", "status"),
         "notes": lower_map.get("notes", "notes"),
+        "video_url": lower_map.get("video_url", ""),
     }
 
 
@@ -135,10 +136,20 @@ def query_filtered_items(
     st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", \'\')))'
     if view == "owned":
         where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
+    elif view == "reviewed":
+        if COLS.get("video_url"):
+            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", '')) != '' OR LOWER(COALESCE("{COLS["notes"]}", '')) LIKE '%talk about trek: http%')')
+        else:
+            where.append(f'LOWER(COALESCE("{COLS["notes"]}", '')) LIKE '%talk about trek: http%'')
     elif view == "wishlist":
         where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
 
-    if series:
+    if series and series.strip() == "Read and Talked About":
+        if COLS.get("video_url"):
+            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
+        else:
+            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
+    elif series:
         where.append(f'TRIM(COALESCE("{COLS["series"]}", \'\')) = ?')
         params.append(series)
     if sub_series and COLS.get("sub_category"):
@@ -266,6 +277,7 @@ class StatusUpdate(BaseModel):
     pin: str
     status: str
     notes: Optional[str] = None
+    video_url: Optional[str] = None
 
 
 class NewBookPayload(BaseModel):
@@ -284,6 +296,7 @@ class NewBookPayload(BaseModel):
     description: str = ""
     status: str = "Owned"
     notes: str = ""
+    video_url: str = ""
 
 
 @app.get("/api/filters")
@@ -350,6 +363,9 @@ def update_item_status(item_id: str, body: StatusUpdate):
     if body.notes is not None:
         sets.append(f'"{COLS["notes"]}" = ?')
         params.append(body.notes)
+    if body.video_url is not None and COLS.get("video_url"):
+        sets.append(f'"{COLS["video_url"]}" = ?')
+        params.append(body.video_url.strip())
     params.append(item_id)
     turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
     return {"ok": True}
@@ -383,6 +399,8 @@ def create_item(body: NewBookPayload):
         col_values[COLS["cover_url"]] = body.cover_url.strip()
     if COLS["description"]:
         col_values[COLS["description"]] = body.description.strip()
+    if COLS.get("video_url") and body.video_url.strip():
+        col_values[COLS["video_url"]] = body.video_url.strip()
 
     if "media_type" in [c.lower() for c in COLS["all"]]:
         col_values["media_type"] = "Book - Fiction"
@@ -658,7 +676,7 @@ def index():
     </div>
     <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
     <div class="row filters">
-      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option></select>
+      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
       <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
       <select id="authorFilter" onchange="loadItems()"><option value="">All Authors</option></select>
       <select id="artistFilter" onchange="loadItems()"><option value="">All Cover Artists</option></select>
@@ -689,6 +707,18 @@ def index():
       <div id="dSynopsisWrap" style="display:none;">
         <div style="font-size:0.78rem;color:#E2B475;font-weight:700;">SYNOPSIS</div>
         <div id="dSynopsis" class="syn-box"></div>
+      </div>
+      <div id="dTatMediaCard" style="display:none; background:#121620; border:1px solid #C88A4B; border-radius:10px; padding:10px; margin:8px 0;">
+        <a id="dTatThumbLink" href="#" target="_blank" rel="noopener" style="display:block; text-decoration:none;">
+          <img id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
+        </a>
+        <a id="dTatWatchBtn" href="#" target="_blank" rel="noopener" style="display:block; text-align:center; margin-top:8px; background:#D99B52; color:#0B0D13; font-weight:800; padding:9px 12px; border-radius:8px; text-decoration:none; font-size:0.9rem;">
+          ▶ WATCH TALK ABOUT TREK
+        </a>
+      </div>
+      <div class="field">
+        <label>Talk About Trek Video URL</label>
+        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
       </div>
       <div class="field">
         <label>My Notes</label>
@@ -779,6 +809,41 @@ def index():
       window.location.href = url;
     }
 
+    function extractVideoUrl(item) {
+      if (!item) return '';
+      const direct = (colMap.video_url && item[colMap.video_url]) ? String(item[colMap.video_url]).trim() : '';
+      if (direct.startsWith('http')) return direct;
+      const notes = (colMap.notes && item[colMap.notes]) ? String(item[colMap.notes]) : '';
+      const m = notes.match(/https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[A-Za-z0-9_-]+/);
+      return m ? m[0] : '';
+    }
+
+    function extractYouTubeId(url) {
+      if (!url) return '';
+      const m = url.match(/(?:v=|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : '';
+    }
+
+    function refreshDetailVideoCard() {
+      const card = document.getElementById('dTatMediaCard');
+      const url = (document.getElementById('dVideoUrl').value || '').trim();
+      const vid = extractYouTubeId(url);
+      if (url && url.startsWith('http')) {
+        document.getElementById('dTatThumbLink').href = url;
+        document.getElementById('dTatWatchBtn').href = url;
+        const img = document.getElementById('dTatThumbImg');
+        if (vid) {
+          img.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+          img.style.display = 'block';
+        } else {
+          img.style.display = 'none';
+        }
+        card.style.display = 'block';
+      } else {
+        card.style.display = 'none';
+      }
+    }
+
     function isItemOwned(statusVal) {
       const s = (statusVal || '').toString().trim().toLowerCase();
       return ['owned', 'yes', '1', 'true', 'have'].includes(s);
@@ -863,6 +928,8 @@ def index():
       slice.forEach((item, offset) => {
         const idx = renderedCount + offset;
         const owned = isItemOwned(item[colMap.status]);
+        const tatUrl = extractVideoUrl(item);
+        const tatBadge = tatUrl ? ' <span style="background:rgba(217,155,82,0.2);color:#E8B372;border:1px solid #C88A4B;border-radius:6px;padding:1px 6px;font-size:0.72rem;font-weight:800;">▶ TALKED ABOUT</span>' : '';
         const catId = (colMap.catalog_id && item[colMap.catalog_id]) ? `[${item[colMap.catalog_id]}] ` : '';
         const title = item[colMap.title] || 'Untitled';
         const author = item[colMap.creator] || '';
@@ -933,6 +1000,8 @@ def index():
       if (cov) { img.src = cov; img.style.display = 'block'; } else { img.style.display = 'none'; }
 
       document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
+      document.getElementById('dVideoUrl').value = extractVideoUrl(activeBook);
+      refreshDetailVideoCard();
       const synWrap = document.getElementById('dSynopsisWrap');
       synWrap.style.display = 'none';
       document.getElementById('detailModal').classList.add('open');
@@ -943,6 +1012,8 @@ def index():
           .then(r => r.ok ? r.json() : null)
           .then(d => {
             if (!d || !d.item || !activeBook) return;
+            const fetchedVid = extractVideoUrl(d.item);
+            if (fetchedVid && !document.getElementById('dVideoUrl').value) { document.getElementById('dVideoUrl').value = fetchedVid; refreshDetailVideoCard(); }
             const fullSyn = (d.item[colMap.description] || '').trim();
             if (fullSyn) {
               document.getElementById('dSynopsis').textContent = fullSyn;
@@ -962,10 +1033,11 @@ def index():
       if (!adminPin) { promptPin(); if (!adminPin) return; }
       const itemId = activeBook[colMap.id] || activeBook._rowid;
       const notes = document.getElementById('dNotes').value;
+      const video_url = document.getElementById('dVideoUrl').value.trim();
       const res = await fetch(`/api/item/${encodeURIComponent(itemId)}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: adminPin, status: newStatus, notes })
+        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url })
       });
       if (!res.ok) {
         alert('Save failed — check your Admin PIN.');
@@ -1083,7 +1155,7 @@ def index():
       const reason = matchedBy === 'isbn' ? 'Matched by ISBN' : 'Possible title match in catalog';
       alertBox.innerHTML =
         `<div style="font-weight:800;color:${badgeColor};margin-bottom:4px;">${label}</div>` +
-        `<div><strong>${title}</strong>${author ? ' — ' + author : ''}</div>` +
+        `<div><strong>${title}${tatBadge}</strong>${author ? ' — ' + author : ''}</div>` +
         `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} • ${reason}</div>` +
         `<button type="button" class="${owned ? 'green' : 'primary'}" style="width:100%;" id="openMatchBtn">View / Edit Existing Record (Avoid Duplicate)</button>`;
       document.getElementById('openMatchBtn').onclick = () => openExistingMatch(m);
