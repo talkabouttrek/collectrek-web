@@ -138,9 +138,9 @@ def query_filtered_items(
         where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
     elif view == "reviewed":
         if COLS.get("video_url"):
-            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", '')) != '' OR LOWER(COALESCE("{COLS["notes"]}", '')) LIKE '%talk about trek: http%')')
+            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
         else:
-            where.append(f'LOWER(COALESCE("{COLS["notes"]}", '')) LIKE '%talk about trek: http%'')
+            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
     elif view == "wishlist":
         where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
 
