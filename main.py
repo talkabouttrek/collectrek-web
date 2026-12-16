@@ -594,10 +594,12 @@ def printable_checklist(
   td.m {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
   .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
   @media print {{ .bar {{ display: none; }} }}
-</style></head><body>
+</style>  <link rel="stylesheet" href="/static/lcars_web.css?v=2" />
+</head><body>
   <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
   <h1>CollecTrek Checklist</h1>
   {''.join(blocks)}
+  <script src="/static/lcars_web.js?v=2"></script>
 </body></html>"""
 
 
