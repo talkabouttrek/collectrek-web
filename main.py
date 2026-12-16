@@ -170,6 +170,98 @@ def query_filtered_items(
     return turso_exec(sql, params)
 
 
+
+MINOR_WORDS = {
+    "a", "an", "the", "and", "but", "or", "for", "nor",
+    "on", "at", "to", "from", "by", "of", "in", "with", "as", "per", "via"
+}
+FORCE_UPPER = {
+    "TOS", "TNG", "DS9", "VOY", "ENT", "DIS", "PIC", "SNW", "LD", "PRO", "SFA",
+    "USS", "IKS", "I.K.S.", "NCC", "NX", "IDW", "DK", "RPG", "TV", "USA", "UK",
+    "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "Q"
+}
+SPECIAL_EXACT = {
+    "spock": "Spock", "trek": "Trek", "wreck": "Wreck", "starfleet": "Starfleet",
+    "klingon": "Klingon", "romulan": "Romulan", "vulcan": "Vulcan", "ferengi": "Ferengi",
+    "cardassian": "Cardassian", "bajoran": "Bajoran", "enterprise": "Enterprise",
+    "voyager": "Voyager", "defiant": "Defiant", "discovery": "Discovery",
+    "picard": "Picard", "janeway": "Janeway", "sisko": "Sisko", "kirk": "Kirk",
+    "data": "Data", "worf": "Worf", "q'onos": "Qo'noS", "qo'nos": "Qo'noS"
+}
+
+
+def smart_title_case(title: str) -> str:
+    if not title:
+        return ""
+    cleaned = re.sub(r"\s+", " ", title.replace("â€”", "—").replace("â€“", "–").strip())
+    words = cleaned.split(" ")
+    out = []
+    after_break = True
+    for idx, w in enumerate(words):
+        is_last = idx == len(words) - 1
+        m = re.match(r'^([("\'\[¿¡]*)(.*?)([)"\'\].,:;!?…]*)$', w)
+        if not m or not m.group(2):
+            out.append(w)
+            after_break = bool(re.search(r"[:/–—-]$", w))
+            continue
+        lead, core, trail = m.groups()
+        up, low = core.upper(), core.lower()
+        if up in FORCE_UPPER:
+            fixed = up
+        elif low in SPECIAL_EXACT:
+            fixed = SPECIAL_EXACT[low]
+        elif re.match(r"^(Mc|Mac)[A-Z]", core) or re.match(r"^(De|La|Le|Van|Von|O')[A-Z]", core):
+            fixed = core
+        elif not (after_break or is_last) and low in MINOR_WORDS:
+            fixed = low
+        elif low.startswith("o'") and len(low) > 2:
+            fixed = "O'" + low[2].upper() + low[3:]
+        else:
+            fixed = core[0].upper() + core[1:].lower()
+        tok = f"{lead}{fixed}{trail}"
+        out.append(tok)
+        after_break = bool(re.search(r"[:/–—-]$", tok))
+    return " ".join(out)
+
+
+def normalize_person_name(raw: str) -> str:
+    text = re.sub(r"\s+", " ", (raw or "").strip())
+    text = re.sub(r"(?:,\s*|\s+\()(?:ed\.?|eds\.?|editor|editors|undifferentiated)\)?\s*$", "", text, flags=re.I)
+    if not text:
+        return ""
+    parts = re.split(r"\s*;\s*|\s+and\s+|\s*&\s*", text)
+    people = []
+    for p in parts:
+        p = p.strip(" ,")
+        if not p:
+            continue
+        if "," in p:
+            last_p, first_p = [x.strip() for x in p.split(",", 1)]
+            if first_p and last_p and " " not in last_p:
+                p = f"{first_p} {last_p}"
+        words = []
+        for tok in p.split(" "):
+            low = tok.lower()
+            if re.match(r"^([a-z]\.)+$", low):
+                words.append(low.upper())
+            elif low.startswith("mc") and len(low) > 2:
+                words.append("Mc" + low[2].upper() + low[3:])
+            elif low == "decandido":
+                words.append("DeCandido")
+            elif low in ("van", "von", "de", "del", "di", "da", "le", "la"):
+                words.append(low.capitalize())
+            else:
+                words.append(tok[0].upper() + tok[1:] if tok else tok)
+        formatted = " ".join(words)
+        if formatted and formatted not in people:
+            people.append(formatted)
+    if len(people) <= 1:
+        return people[0] if people else ""
+    if len(people) == 2:
+        return f"{people[0]} and {people[1]}"
+    return ", ".join(people[:-1]) + f", and {people[-1]}"
+
+
 class StatusUpdate(BaseModel):
     pin: str
     status: str
@@ -268,8 +360,8 @@ def create_item(body: NewBookPayload):
     if body.pin.strip() != ADMIN_PIN:
         raise HTTPException(status_code=403, detail="Invalid PIN")
     col_values = {
-        COLS["title"]: body.title.strip(),
-        COLS["creator"]: body.creator.strip(),
+        COLS["title"]: smart_title_case(body.title.strip()),
+        COLS["creator"]: normalize_person_name(body.creator.strip()),
         COLS["series"]: body.series_era.strip() or "Scanned / Added",
         COLS["series_num"]: body.series_num.strip(),
         COLS["pub_date"]: body.pub_date.strip(),
@@ -384,8 +476,8 @@ def lookup_isbn_metadata(isbn: str):
                 if cov.startswith("http://"):
                     cov = "https://" + cov[7:]
                 out.update({
-                    "title": (vi.get("title") or "").strip(),
-                    "creator": ", ".join(vi.get("authors") or []),
+                    "title": smart_title_case((vi.get("title") or "").strip()),
+                    "creator": normalize_person_name(" and ".join(vi.get("authors") or [])),
                     "pub_date": str(vi.get("publishedDate") or "").strip(),
                     "publisher": (vi.get("publisher") or "").strip(),
                     "page_count": vi.get("pageCount"),
@@ -400,7 +492,7 @@ def lookup_isbn_metadata(isbn: str):
         if r.status_code == 200:
             d = r.json()
             if not out.get("title"):
-                out["title"] = (d.get("title") or "").strip()
+                out["title"] = smart_title_case((d.get("title") or "").strip())
             if not out.get("pub_date"):
                 out["pub_date"] = str(d.get("publish_date") or "").strip()
             if not out.get("publisher") and d.get("publishers"):
@@ -415,7 +507,7 @@ def lookup_isbn_metadata(isbn: str):
                         ar = requests.get(f"https://openlibrary.org{key}.json", headers=headers, timeout=5)
                         if ar.status_code == 200 and ar.json().get("name"):
                             names.append(ar.json()["name"].strip())
-                out["creator"] = ", ".join(names)
+                out["creator"] = normalize_person_name(" and ".join(names))
             if not out.get("cover_url"):
                 ol_cov = f"https://covers.openlibrary.org/b/isbn/{clean}-L.jpg?default=false"
                 hr = requests.head(ol_cov, headers=headers, timeout=5, allow_redirects=True)
@@ -626,9 +718,9 @@ def index():
       <div class="field"><label>Title</label><input id="addTitle"></div>
       <div class="field"><label>Author</label><input id="addCreator"></div>
       <div class="row">
-        <div class="field" style="width:110px;"><label>Series</label><input id="addSeries" value="Scanned / Added"></div>
-        <div class="field" style="flex:1;"><label>Sub-Series</label><input id="addSubSeries" placeholder="Optional"></div>
-        <div class="field" style="width:70px;"><label>#</label><input id="addNum"></div>
+        <div class="field" style="width:115px;"><label>Series</label><select id="addSeries" onchange="onAddSeriesChange()"></select></div>
+        <div class="field" style="flex:1;"><label>Sub-Series</label><select id="addSubSeries"></select></div>
+        <div class="field" style="width:68px;"><label>#</label><input id="addNum"></div>
       </div>
       <div class="row">
         <div class="field" style="flex:1;"><label>Publisher</label><input id="addPublisher"></div>
@@ -883,11 +975,84 @@ def index():
       loadItems();
     }
 
+
+    const DEFAULT_SERIES_LIST = [
+      'TOS', 'TNG', 'DS9', 'VOY', 'ENT', 'DIS', 'PIC', 'SNW',
+      'LD', 'PRO', 'KEL', 'TAS', 'NF', 'SCE', 'MUL', 'REF', 'BIO', 'Scanned / Added'
+    ];
+
+    function populateAddSeriesDropdown(selectedSeries = 'REF', selectedSub = '') {
+      const sSel = document.getElementById('addSeries');
+      const existingOpts = Array.from(document.getElementById('seriesFilter').options)
+        .map(o => o.value).filter(Boolean);
+      const merged = Array.from(new Set([...DEFAULT_SERIES_LIST, ...existingOpts]));
+      sSel.innerHTML = '';
+      merged.forEach(code => {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = code;
+        sSel.appendChild(opt);
+      });
+      if (selectedSeries && merged.includes(selectedSeries)) {
+        sSel.value = selectedSeries;
+      }
+      onAddSeriesChange(selectedSub);
+    }
+
+    function onAddSeriesChange(preselectSub = '') {
+      const ser = document.getElementById('addSeries').value;
+      const subSel = document.getElementById('addSubSeries');
+      subSel.innerHTML = '';
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = '(None / General)';
+      subSel.appendChild(noneOpt);
+
+      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
+      subs.forEach(sub => {
+        const opt = document.createElement('option');
+        opt.value = sub;
+        opt.textContent = sub;
+        subSel.appendChild(opt);
+      });
+      if (preselectSub) {
+        subSel.value = preselectSub;
+      }
+    }
+
+    function cleanBookTitleJS(raw) {
+      if (!raw) return '';
+      const minor = new Set(['a','an','the','and','but','or','for','nor','on','at','to','from','by','of','in','with','as']);
+      const forceUp = new Set(['TOS','TNG','DS9','VOY','ENT','DIS','PIC','SNW','LD','PRO','SFA','USS','IKS','NCC','NX','IDW','DK','RPG','TV','II','III','IV','V','VI','VII','VIII','IX','X']);
+      const words = raw.replace(/\s+/g, ' ').trim().split(' ');
+      let afterBreak = true;
+      return words.map((w, idx) => {
+        const isLast = idx === words.length - 1;
+        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?…]*)$/);
+        if (!m || !m[2]) return w;
+        const [, lead, core, trail] = m;
+        const up = core.toUpperCase();
+        const low = core.toLowerCase();
+        let fixed = core;
+        if (forceUp.has(up)) fixed = up;
+        else if (low === 'trek') fixed = 'Trek';
+        else if (low === 'wreck') fixed = 'Wreck';
+        else if (low === 'spock') fixed = 'Spock';
+        else if (low === 'starfleet') fixed = 'Starfleet';
+        else if (!afterBreak && !isLast && minor.has(low)) fixed = low;
+        else fixed = core[0].toUpperCase() + core.slice(1).toLowerCase();
+        const out = lead + fixed + trail;
+        afterBreak = /[:/–—-]$/.test(out);
+        return out;
+      }).join(' ');
+    }
+
     function openAddModal() {
       document.getElementById('scanMsg').textContent = '';
       const alertBox = document.getElementById('dupAlert');
       alertBox.style.display = 'none';
       alertBox.innerHTML = '';
+      populateAddSeriesDropdown('REF', '');
       document.getElementById('scanModal').classList.add('open');
     }
 
@@ -994,7 +1159,7 @@ def index():
       try {
         const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
         const d = await res.json();
-        if (d.title) document.getElementById('addTitle').value = d.title;
+        if (d.title) document.getElementById('addTitle').value = cleanBookTitleJS(d.title);
         if (d.creator) document.getElementById('addCreator').value = d.creator;
         if (d.publisher) document.getElementById('addPublisher').value = d.publisher;
         if (d.pub_date) document.getElementById('addPubDate').value = d.pub_date;
