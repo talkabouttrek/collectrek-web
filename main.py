@@ -75,17 +75,20 @@ def detect_columns():
         all_cols = [r["name"] for r in info]
     except Exception:
         all_cols = [
-            "id", "title", "creator", "series_era", "series_num", "pub_date",
-            "isbn", "publisher", "cover_artist", "page_count", "cover_url",
-            "description", "status", "notes"
+            "id", "catalog_id", "title", "creator", "series_era", "sub_category",
+            "parent_set", "series_num", "pub_date", "isbn", "publisher",
+            "cover_artist", "page_count", "cover_url", "description", "status", "notes"
         ]
     lower_map = {c.lower(): c for c in all_cols}
     return {
         "all": all_cols,
         "id": lower_map.get("id", "rowid"),
+        "catalog_id": lower_map.get("catalog_id", ""),
         "title": lower_map.get("title", "title"),
         "creator": lower_map.get("creator", "creator"),
         "series": lower_map.get("series_era", "series_era"),
+        "sub_category": lower_map.get("sub_category", lower_map.get("parent_set", "")),
+        "parent_set": lower_map.get("parent_set", ""),
         "series_num": lower_map.get("series_num", "series_num"),
         "pub_date": lower_map.get("pub_date", "pub_date"),
         "isbn": lower_map.get("isbn", "isbn"),
@@ -102,7 +105,23 @@ def detect_columns():
 COLS = detect_columns()
 
 
-def query_filtered_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", include_desc: bool = False):
+def _sub_expr() -> str:
+    if COLS.get("sub_category") and COLS.get("parent_set") and COLS["sub_category"] != COLS["parent_set"]:
+        return f'COALESCE(NULLIF(TRIM("{COLS["sub_category"]}"), \'\'), NULLIF(TRIM("{COLS["parent_set"]}"), \'\'), \'\')'
+    if COLS.get("sub_category"):
+        return f'TRIM(COALESCE("{COLS["sub_category"]}", \'\'))'
+    return "''"
+
+
+def query_filtered_items(
+    q: str = "",
+    view: str = "all",
+    series: str = "",
+    sub_series: str = "",
+    author: str = "",
+    artist: str = "",
+    include_desc: bool = False,
+):
     if include_desc:
         select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
     else:
@@ -122,6 +141,9 @@ def query_filtered_items(q: str = "", view: str = "all", series: str = "", autho
     if series:
         where.append(f'TRIM(COALESCE("{COLS["series"]}", \'\')) = ?')
         params.append(series)
+    if sub_series and COLS.get("sub_category"):
+        where.append(f'{_sub_expr()} = ?')
+        params.append(sub_series)
     if author:
         where.append(f'TRIM(COALESCE("{COLS["creator"]}", \'\')) = ?')
         params.append(author)
@@ -132,7 +154,7 @@ def query_filtered_items(q: str = "", view: str = "all", series: str = "", autho
     if q.strip():
         like = f"%{q.strip().lower()}%"
         search_fields = [COLS["title"], COLS["creator"], COLS["series"], COLS["isbn"], COLS["notes"]]
-        for opt in ("publisher", "cover_artist", "description"):
+        for opt in ("catalog_id", "sub_category", "publisher", "cover_artist", "description"):
             if COLS.get(opt):
                 search_fields.append(COLS[opt])
         or_parts = [f'LOWER(COALESCE("{col}", \'\')) LIKE ?' for col in search_fields]
@@ -140,9 +162,10 @@ def query_filtered_items(q: str = "", view: str = "all", series: str = "", autho
         params.extend([like] * len(or_parts))
 
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    order_prefix = f'COALESCE("{COLS["catalog_id"]}", \'\'), ' if COLS.get("catalog_id") else ""
     sql = (
         f'SELECT {select_expr} FROM catalog_items {where_sql} '
-        f'ORDER BY COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
+        f'ORDER BY {order_prefix}COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
     )
     return turso_exec(sql, params)
 
@@ -158,6 +181,7 @@ class NewBookPayload(BaseModel):
     title: str
     creator: str = ""
     series_era: str = "Scanned / Added"
+    sub_category: str = ""
     series_num: str = ""
     pub_date: str = ""
     isbn: str = ""
@@ -187,8 +211,20 @@ def get_filters():
             f'WHERE TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) != \'\' ORDER BY v ASC;'
         )
         artists = [r["v"] for r in artist_rows if r.get("v")]
+
+    sub_map = {}
+    if COLS.get("sub_category"):
+        sub_rows = turso_exec(
+            f'SELECT DISTINCT TRIM("{COLS["series"]}") AS s, {_sub_expr()} AS sub FROM catalog_items '
+            f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' AND {_sub_expr()} != \'\' ORDER BY s ASC, sub ASC;'
+        )
+        for sr in sub_rows:
+            if sr.get("s") and sr.get("sub"):
+                sub_map.setdefault(sr["s"], []).append(sr["sub"])
+
     return {
         "series": [r["v"] for r in series_rows if r.get("v")],
+        "subSeriesMap": sub_map,
         "authors": [r["v"] for r in author_rows if r.get("v")],
         "artists": artists,
         "colMap": COLS,
@@ -196,8 +232,10 @@ def get_filters():
 
 
 @app.get("/api/items")
-def get_items(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = ""):
-    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=False)
+def get_items(q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = ""):
+    rows = query_filtered_items(
+        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=False
+    )
     return {"items": rows, "colMap": COLS}
 
 
@@ -239,6 +277,10 @@ def create_item(body: NewBookPayload):
         COLS["status"]: body.status.strip() or "Owned",
         COLS["notes"]: body.notes.strip(),
     }
+    if COLS.get("sub_category") and body.sub_category.strip():
+        col_values[COLS["sub_category"]] = body.sub_category.strip()
+    if COLS.get("parent_set") and body.sub_category.strip():
+        col_values[COLS["parent_set"]] = body.sub_category.strip()
     if COLS["publisher"]:
         col_values[COLS["publisher"]] = body.publisher.strip()
     if COLS["cover_artist"]:
@@ -386,22 +428,29 @@ def lookup_isbn_metadata(isbn: str):
 
 
 @app.get("/print", response_class=HTMLResponse)
-def printable_checklist(q: str = "", view: str = "all", series: str = "", author: str = "", artist: str = "", desc: int = 0):
-    rows = query_filtered_items(q=q, view=view, series=series, author=author, artist=artist, include_desc=bool(desc))
+def printable_checklist(
+    q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = "", desc: int = 0
+):
+    rows = query_filtered_items(
+        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=bool(desc)
+    )
     grouped = {}
     for r in rows:
         ser = (r.get(COLS["series"]) or "Uncategorized").strip()
-        grouped.setdefault(ser, []).append(r)
+        sub = (r.get(COLS["sub_category"]) or r.get(COLS["parent_set"]) or "").strip() if COLS.get("sub_category") else ""
+        group_label = f"{ser} — {sub}" if sub else ser
+        grouped.setdefault(group_label, []).append(r)
 
     blocks = []
-    for ser_name in sorted(grouped.keys()):
+    for grp_name in sorted(grouped.keys()):
         trs = []
-        for r in grouped[ser_name]:
+        for r in grouped[grp_name]:
             st = str(r.get(COLS["status"]) or "").strip().lower()
             chk = "&#9745;" if st in ("owned", "yes", "1", "true", "have") else "&#9744;"
-            num = html.escape(str(r.get(COLS["series_num"]) or ""))
+            cid = html.escape(str(r.get(COLS["catalog_id"]) or r.get(COLS["series_num"]) or ""))
             title = html.escape(str(r.get(COLS["title"]) or ""))
             creator = html.escape(str(r.get(COLS["creator"]) or ""))
+            pub = html.escape(str(r.get(COLS["publisher"]) or "")) if COLS.get("publisher") else ""
             pdate = html.escape(str(r.get(COLS["pub_date"]) or ""))
             isbn = html.escape(str(r.get(COLS["isbn"]) or ""))
             syn_html = ""
@@ -410,12 +459,12 @@ def printable_checklist(q: str = "", view: str = "all", series: str = "", author
                 short_d = html.escape(raw_d[:360] + ("..." if len(raw_d) > 360 else ""))
                 syn_html = f'<div class="syn">{short_d}</div>'
             trs.append(
-                f"<tr><td class='c'>{chk}</td><td>{num}</td><td><strong>{title}</strong>{syn_html}</td>"
-                f"<td>{creator}</td><td>{pdate}</td><td class='m'>{isbn}</td></tr>"
+                f"<tr><td class='c'>{chk}</td><td class='m'>{cid}</td><td><strong>{title}</strong>{syn_html}</td>"
+                f"<td>{creator}</td><td>{pub}</td><td>{pdate}</td><td class='m'>{isbn}</td></tr>"
             )
         blocks.append(
-            f"<h2>{html.escape(ser_name)} ({len(grouped[ser_name])})</h2>"
-            f"<table><thead><tr><th>Have</th><th>#</th><th>Title</th><th>Author</th><th>Date</th><th>ISBN</th></tr></thead>"
+            f"<h2>{html.escape(grp_name)} ({len(grouped[grp_name])})</h2>"
+            f"<table><thead><tr><th>Have</th><th>ID</th><th>Title</th><th>Author</th><th>Publisher</th><th>Date</th><th>ISBN</th></tr></thead>"
             f"<tbody>{''.join(trs)}</tbody></table>"
         )
 
@@ -424,7 +473,7 @@ def printable_checklist(q: str = "", view: str = "all", series: str = "", author
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CollecTrek Printable List</title>
 <style>
-  body {{ font-family: Arial, sans-serif; color: #111; margin: 18px; font-size: 10pt; }}
+  body {{ font-family: Arial, sans-serif; color: #111; margin: 18px; font-size: 9.5pt; }}
   .bar {{ background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px; border-radius: 6px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }}
   .bar button {{ background: #0f172a; color: #fff; border: none; padding: 8px 14px; border-radius: 5px; font-weight: bold; }}
   h1 {{ margin: 0 0 4px 0; font-size: 16pt; }}
@@ -432,7 +481,7 @@ def printable_checklist(q: str = "", view: str = "all", series: str = "", author
   table {{ width: 100%; border-collapse: collapse; }}
   th, td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; vertical-align: top; }}
   td.c {{ width: 28px; text-align: center; font-size: 12pt; }}
-  td.m {{ font-family: monospace; font-size: 8.5pt; }}
+  td.m {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
   .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
   @media print {{ .bar {{ display: none; }} }}
 </style></head><body>
@@ -467,6 +516,7 @@ def index():
     .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; }
     input, select, textarea { background: #151c2e; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; width: 100%; }
+    select:disabled { opacity: 0.45; }
     .filters select { flex: 1; min-width: 110px; }
     #statsBar { font-size: 0.8rem; color: #38bdf8; font-weight: 600; padding: 2px 2px; }
     #results { padding: 10px 12px 70px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -508,9 +558,10 @@ def index():
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
       <button class="green" onclick="openAddModal()">+ Add</button>
     </div>
-    <input id="searchInput" type="search" placeholder="Search title, author, cover artist, series, ISBN..." oninput="debouncedLoad()">
+    <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
     <div class="row filters">
-      <select id="seriesFilter" onchange="loadItems()"><option value="">All Sub-Series</option></select>
+      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option></select>
+      <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
       <select id="authorFilter" onchange="loadItems()"><option value="">All Authors</option></select>
       <select id="artistFilter" onchange="loadItems()"><option value="">All Cover Artists</option></select>
     </div>
@@ -564,12 +615,14 @@ def index():
         <input id="manualIsbn" placeholder="Enter or scan ISBN / UPC..." style="flex:1;">
         <button class="blue" onclick="lookupIsbn()">Lookup</button>
       </div>
-      <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div><div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
+      <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div>
+      <div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
       <div class="field"><label>Title</label><input id="addTitle"></div>
       <div class="field"><label>Author</label><input id="addCreator"></div>
       <div class="row">
-        <div class="field" style="flex:1;"><label>Sub-Series</label><input id="addSeries" value="Scanned / Added"></div>
-        <div class="field" style="width:90px;"><label>#</label><input id="addNum"></div>
+        <div class="field" style="width:110px;"><label>Series</label><input id="addSeries" value="Scanned / Added"></div>
+        <div class="field" style="flex:1;"><label>Sub-Series</label><input id="addSubSeries" placeholder="Optional"></div>
+        <div class="field" style="width:70px;"><label>#</label><input id="addNum"></div>
       </div>
       <div class="row">
         <div class="field" style="flex:1;"><label>Publisher</label><input id="addPublisher"></div>
@@ -589,6 +642,7 @@ def index():
     let allItems = [];
     let renderedCount = 0;
     let colMap = {};
+    let subSeriesMap = {};
     let activeBook = null;
     let adminPin = localStorage.getItem('collectrek_pin') || '';
     let searchTimer = null;
@@ -619,10 +673,11 @@ def index():
     function openPrintableList() {
       const q = document.getElementById('searchInput').value;
       const series = document.getElementById('seriesFilter').value;
+      const subSeries = document.getElementById('subSeriesFilter').value;
       const author = document.getElementById('authorFilter').value;
       const artist = document.getElementById('artistFilter').value;
       const includeDesc = confirm('Include book synopses on the printable checklist? OK = Yes, Cancel = Compact List') ? 1 : 0;
-      const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
+      const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
       window.location.href = url;
     }
 
@@ -636,12 +691,35 @@ def index():
       searchTimer = setTimeout(loadItems, 260);
     }
 
+    function onSeriesChange() {
+      const ser = document.getElementById('seriesFilter').value;
+      const subSel = document.getElementById('subSeriesFilter');
+      subSel.innerHTML = '';
+      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
+      if (subs.length > 0) {
+        const allOpt = document.createElement('option');
+        allOpt.value = '';
+        allOpt.textContent = 'All Sub-Series';
+        subSel.appendChild(allOpt);
+        subs.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; subSel.appendChild(o); });
+        subSel.disabled = false;
+      } else {
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = 'No Sub-Series';
+        subSel.appendChild(noneOpt);
+        subSel.disabled = true;
+      }
+      loadItems();
+    }
+
     async function loadFilters() {
       try {
         const res = await fetch('/api/filters');
         if (!res.ok) return;
         const data = await res.json();
         colMap = data.colMap || colMap;
+        subSeriesMap = data.subSeriesMap || {};
         const sSel = document.getElementById('seriesFilter');
         (data.series || []).forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
         const aSel = document.getElementById('authorFilter');
@@ -659,9 +737,10 @@ def index():
       try {
         const q = document.getElementById('searchInput').value;
         const series = document.getElementById('seriesFilter').value;
+        const subSeries = document.getElementById('subSeriesFilter').value;
         const author = document.getElementById('authorFilter').value;
         const artist = document.getElementById('artistFilter').value;
-        const res = await fetch(`/api/items?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
+        const res = await fetch(`/api/items?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
         if (!res.ok) {
           const txt = await res.text();
           throw new Error(`HTTP ${res.status}: ${txt.slice(0, 180)}`);
@@ -686,11 +765,15 @@ def index():
       slice.forEach((item, offset) => {
         const idx = renderedCount + offset;
         const owned = isItemOwned(item[colMap.status]);
+        const catId = (colMap.catalog_id && item[colMap.catalog_id]) ? `[${item[colMap.catalog_id]}] ` : '';
         const title = item[colMap.title] || 'Untitled';
         const author = item[colMap.creator] || '';
         const series = item[colMap.series] || '';
+        const subVal = (colMap.sub_category && item[colMap.sub_category]) || (colMap.parent_set && item[colMap.parent_set]) || '';
+        const subCat = subVal ? ` (${subVal})` : '';
         const num = item[colMap.series_num] ? ` #${item[colMap.series_num]}` : '';
-        const artist = colMap.cover_artist && item[colMap.cover_artist] ? ` • Art: ${item[colMap.cover_artist]}` : '';
+        const pub = (colMap.publisher && item[colMap.publisher]) ? ` • ${item[colMap.publisher]}` : '';
+        const pages = (colMap.page_count && item[colMap.page_count]) ? ` • ${item[colMap.page_count]}p` : '';
         const cov = colMap.cover_url ? (item[colMap.cover_url] || '') : '';
 
         const card = document.createElement('div');
@@ -708,8 +791,8 @@ def index():
 
         const body = document.createElement('div');
         body.className = 'card-body';
-        body.innerHTML = `<div class="card-title">${escapeHtml(title)}</div>` +
-          `<div class="card-meta">${escapeHtml(series + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(artist)}</div>`;
+        body.innerHTML = `<div class="card-title"><span style="color:#f59e0b;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
+          `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
         card.appendChild(body);
 
         const badge = document.createElement('span');
@@ -732,9 +815,12 @@ def index():
       if (!activeBook) return;
       document.getElementById('dTitle').textContent = activeBook[colMap.title] || 'Book Details';
       document.getElementById('dAuthor').textContent = activeBook[colMap.creator] || 'Unknown Author';
+      const cid = (colMap.catalog_id && activeBook[colMap.catalog_id]) ? `${activeBook[colMap.catalog_id]} • ` : '';
       const ser = activeBook[colMap.series] || '';
+      const subVal = (colMap.sub_category && activeBook[colMap.sub_category]) || (colMap.parent_set && activeBook[colMap.parent_set]) || '';
+      const subCat = subVal ? ` (${subVal})` : '';
       const num = activeBook[colMap.series_num] ? ` #${activeBook[colMap.series_num]}` : '';
-      document.getElementById('dSeries').textContent = ser + num;
+      document.getElementById('dSeries').textContent = cid + ser + subCat + num;
 
       const metaParts = [];
       if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
@@ -936,6 +1022,7 @@ def index():
           title,
           creator: document.getElementById('addCreator').value.trim(),
           series_era: document.getElementById('addSeries').value.trim() || 'Scanned / Added',
+          sub_category: document.getElementById('addSubSeries').value.trim(),
           series_num: document.getElementById('addNum').value.trim(),
           publisher: document.getElementById('addPublisher').value.trim(),
           pub_date: document.getElementById('addPubDate').value.trim(),
