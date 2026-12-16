@@ -500,45 +500,51 @@ def index():
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>CollecTrek</title>
   <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#0b0f19">
+  <meta name="theme-color" content="#0B0D13">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; background: #0b0f19; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    header { background: #111827; border-bottom: 2px solid #f59e0b; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
-    header h1 { margin: 0; font-size: 1.15rem; color: #f59e0b; letter-spacing: 0.5px; }
+    body { margin: 0; background: #0B0D13; color: #ECE6DC; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
+    header { background: #11151F; border-bottom: 2px solid #C88A4B; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
+    header h1 { margin: 0; font-size: 1.15rem; color: #E2B475; letter-spacing: 0.8px; font-weight: 800; }
     .hdr-btns { display: flex; gap: 6px; }
-    button { background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 7px 11px; font-weight: 600; font-size: 0.84rem; cursor: pointer; }
-    button.primary { background: #f59e0b; color: #0b0f19; border: none; }
-    button.green { background: #22c55e; color: #0b0f19; border: none; }
-    button.blue { background: #38bdf8; color: #0b0f19; border: none; }
-    button.active { background: #f59e0b; color: #0b0f19; border-color: #f59e0b; }
-    .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; }
+    button { background: #A685AB; color: #0B0D13; border: none; border-radius: 12px; padding: 7px 12px; font-weight: 800; font-size: 0.84rem; cursor: pointer; letter-spacing: 0.3px; }
+    button:hover { background: #C3A6C7; }
+    button.primary { background: #D99B52; color: #0B0D13; }
+    button.primary:hover { background: #E8B372; }
+    button.green { background: #7FA3CF; color: #0B0D13; }
+    button.green:hover { background: #9FBCE0; }
+    button.blue { background: #8FA8D6; color: #0B0D13; }
+    button.blue:hover { background: #ADC2E8; }
+    button.active { background: #D99B52; color: #0B0D13; box-shadow: 0 0 0 2px #F3EFE6 inset; }
+    .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #11151F; border-bottom: 1px solid #242C3D; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; }
-    input, select, textarea { background: #151c2e; color: #f1f5f9; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; width: 100%; }
-    select:disabled { opacity: 0.45; }
+    input, select, textarea { background: #141925; color: #F5F2EB; border: 2px solid #7E9AC7; border-radius: 10px; padding: 8px 10px; font-size: 0.92rem; width: 100%; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #D99B52; background: #192030; }
+    select:disabled { opacity: 0.45; border-color: #364156; }
     .filters select { flex: 1; min-width: 110px; }
-    #statsBar { font-size: 0.8rem; color: #38bdf8; font-weight: 600; padding: 2px 2px; }
+    #statsBar { font-size: 0.82rem; color: #E2B475; font-weight: 700; padding: 2px 2px; }
     #results { padding: 10px 12px 70px 12px; display: flex; flex-direction: column; gap: 8px; }
-    .card { background: #151c2e; border: 1px solid #26314d; border-radius: 10px; padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
-    .thumb { width: 46px; height: 70px; border-radius: 5px; object-fit: cover; background: #0b0f19; border: 1px solid #334155; flex-shrink: 0; }
+    .card { background: #141925; border: 1px solid #2A3447; border-left: 4px solid #C88A4B; border-radius: 10px; padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+    .card:active { border-color: #D99B52; background: #192030; }
+    .thumb { width: 46px; height: 70px; border-radius: 6px; object-fit: cover; background: #0B0D13; border: 1px solid #3A465E; flex-shrink: 0; }
     .card-body { flex: 1; min-width: 0; }
-    .card-title { font-weight: 700; font-size: 0.96rem; color: #f8fafc; margin-bottom: 3px; }
-    .card-meta { font-size: 0.8rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .badge { font-size: 0.72rem; font-weight: 700; padding: 3px 7px; border-radius: 999px; flex-shrink: 0; }
-    .badge.owned { background: rgba(34,197,94,0.18); color: #4ade80; border: 1px solid #22c55e; }
-    .badge.wish { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid #f59e0b; }
-    .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 50; overflow-y: auto; padding: 16px 12px; }
+    .card-title { font-weight: 700; font-size: 0.98rem; color: #F3EFE6; margin-bottom: 3px; }
+    .card-meta { font-size: 0.82rem; color: #B8B2A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { font-size: 0.72rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; flex-shrink: 0; letter-spacing: 0.3px; }
+    .badge.owned { background: rgba(127, 163, 207, 0.18); color: #9FBCE0; border: 1px solid #7FA3CF; }
+    .badge.wish { background: rgba(217, 155, 82, 0.18); color: #E2B475; border: 1px solid #D99B52; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.84); z-index: 50; overflow-y: auto; padding: 16px 12px; }
     .modal.open { display: block; }
-    .sheet { background: #111827; border: 1px solid #334155; border-radius: 14px; max-width: 520px; margin: 0 auto; padding: 16px; }
-    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    .sheet-top h2 { margin: 0; font-size: 1.05rem; color: #f59e0b; }
+    .sheet { background: #11151F; border: 2px solid #9E7FA3; border-radius: 14px; max-width: 520px; margin: 0 auto; padding: 16px; }
+    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #242C3D; padding-bottom: 8px; }
+    .sheet-top h2 { margin: 0; font-size: 1.08rem; color: #E2B475; font-weight: 800; }
     .detail-head { display: flex; gap: 12px; margin-bottom: 12px; }
-    .detail-cover { width: 92px; height: 140px; border-radius: 7px; object-fit: cover; background: #0b0f19; border: 1px solid #334155; flex-shrink: 0; }
-    .syn-box { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; font-size: 0.86rem; line-height: 1.45; color: #cbd5e1; margin: 10px 0; max-height: 180px; overflow-y: auto; }
+    .detail-cover { width: 92px; height: 140px; border-radius: 7px; object-fit: cover; background: #0B0D13; border: 1px solid #C88A4B; flex-shrink: 0; }
+    .syn-box { background: #0E121B; border: 1px solid #242C3D; border-radius: 8px; padding: 10px; font-size: 0.88rem; line-height: 1.48; color: #E6DFD3; margin: 10px 0; max-height: 180px; overflow-y: auto; }
     #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
     .field { margin-bottom: 8px; }
-    .field label { display: block; font-size: 0.78rem; color: #94a3b8; margin-bottom: 3px; }
+    .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -584,12 +590,12 @@ def index():
         <img id="dCover" class="detail-cover" src="" alt="" style="display:none;">
         <div>
           <div id="dAuthor" style="font-weight:700;margin-bottom:4px;"></div>
-          <div id="dSeries" style="font-size:0.84rem;color:#38bdf8;margin-bottom:4px;"></div>
-          <div id="dMeta" style="font-size:0.8rem;color:#94a3b8;line-height:1.4;"></div>
+          <div id="dSeries" style="font-size:0.84rem;color:#8FB8DE;margin-bottom:4px;"></div>
+          <div id="dMeta" style="font-size:0.8rem;color:#B8B2A6;line-height:1.4;"></div>
         </div>
       </div>
       <div id="dSynopsisWrap" style="display:none;">
-        <div style="font-size:0.78rem;color:#f59e0b;font-weight:700;">SYNOPSIS</div>
+        <div style="font-size:0.78rem;color:#E2B475;font-weight:700;">SYNOPSIS</div>
         <div id="dSynopsis" class="syn-box"></div>
       </div>
       <div class="field">
@@ -616,7 +622,7 @@ def index():
         <button class="blue" onclick="lookupIsbn()">Lookup</button>
       </div>
       <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div>
-      <div id="scanMsg" style="font-size:0.82rem;color:#38bdf8;margin-bottom:8px;"></div>
+      <div id="scanMsg" style="font-size:0.82rem;color:#8FB8DE;margin-bottom:8px;"></div>
       <div class="field"><label>Title</label><input id="addTitle"></div>
       <div class="field"><label>Author</label><input id="addCreator"></div>
       <div class="row">
@@ -791,7 +797,7 @@ def index():
 
         const body = document.createElement('div');
         body.className = 'card-body';
-        body.innerHTML = `<div class="card-title"><span style="color:#f59e0b;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
+        body.innerHTML = `<div class="card-title"><span style="color:#E2B475;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
           `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
         card.appendChild(body);
 
@@ -901,11 +907,11 @@ def index():
       const owned = isItemOwned(m[colMap.status]);
       const alertBox = document.getElementById('dupAlert');
       alertBox.style.display = 'block';
-      alertBox.style.background = owned ? 'rgba(34,197,94,0.18)' : 'rgba(245,158,11,0.18)';
-      alertBox.style.border = owned ? '2px solid #22c55e' : '2px solid #f59e0b';
+      alertBox.style.background = owned ? 'rgba(127,163,207,0.18)' : 'rgba(217,155,82,0.18)';
+      alertBox.style.border = owned ? '2px solid #7FA3CF' : '2px solid #D99B52';
       alertBox.style.color = '#f8fafc';
       const label = owned ? 'ALREADY OWNED IN YOUR COLLECTION' : 'ALREADY IN YOUR CATALOG (WISHLIST)';
-      const badgeColor = owned ? '#4ade80' : '#fbbf24';
+      const badgeColor = owned ? '#9FBCE0' : '#E2B475';
       const title = escapeHtml(m[colMap.title] || 'Untitled');
       const author = escapeHtml(m[colMap.creator] || '');
       const series = escapeHtml(m[colMap.series] || '');
