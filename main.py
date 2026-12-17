@@ -1,4 +1,4 @@
-ï»¿import os
+import os
 import re
 import html
 import urllib.parse
@@ -204,16 +204,16 @@ SPECIAL_EXACT = {
 def smart_title_case(title: str) -> str:
     if not title:
         return ""
-    cleaned = re.sub(r"\s+", " ", title.replace("Ã¢â‚¬â€", "â€”").replace("Ã¢â‚¬â€œ", "â€“").strip())
+    cleaned = re.sub(r"\s+", " ", title.replace("â€”", "—").replace("â€“", "–").strip())
     words = cleaned.split(" ")
     out = []
     after_break = True
     for idx, w in enumerate(words):
         is_last = idx == len(words) - 1
-        m = re.match(r'^([("\'\[Â¿Â¡]*)(.*?)([)"\'\].,:;!?â€¦]*)$', w)
+        m = re.match(r'^([("\'\[¿¡]*)(.*?)([)"\'\].,:;!?…]*)$', w)
         if not m or not m.group(2):
             out.append(w)
-            after_break = bool(re.search(r"[:/â€“â€”-]$", w))
+            after_break = bool(re.search(r"[:/–—-]$", w))
             continue
         lead, core, trail = m.groups()
         up, low = core.upper(), core.lower()
@@ -231,7 +231,7 @@ def smart_title_case(title: str) -> str:
             fixed = core[0].upper() + core[1:].lower()
         tok = f"{lead}{fixed}{trail}"
         out.append(tok)
-        after_break = bool(re.search(r"[:/â€“â€”-]$", tok))
+        after_break = bool(re.search(r"[:/–—-]$", tok))
     return " ".join(out)
 
 
@@ -622,7 +622,7 @@ def printable_checklist(
     for r in rows:
         ser = (r.get(COLS["series"]) or "Uncategorized").strip()
         sub = (r.get(COLS["sub_category"]) or r.get(COLS["parent_set"]) or "").strip() if COLS.get("sub_category") else ""
-        group_label = f"{ser} â€” {sub}" if sub else ser
+        group_label = f"{ser} — {sub}" if sub else ser
         grouped.setdefault(group_label, []).append(r)
 
     blocks = []
@@ -796,7 +796,7 @@ def index():
           <img id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
         </a>
         <a id="dTatWatchBtn" href="#" target="_blank" rel="noopener" style="display:block; text-align:center; margin-top:8px; background:#D99B52; color:#0B0D13; font-weight:800; padding:9px 12px; border-radius:8px; text-decoration:none; font-size:0.9rem;">
-          â–¶ WATCH TALK ABOUT TREK
+          ? WATCH TALK ABOUT TREK
         </a>
       </div>
       <div class="field">
@@ -897,7 +897,7 @@ def index():
       const direct = (colMap.video_url && item[colMap.video_url]) ? String(item[colMap.video_url]).trim() : '';
       if (direct.startsWith('http')) return direct;
       const notes = (colMap.notes && item[colMap.notes]) ? String(item[colMap.notes]) : '';
-      const m = notes.match(/https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[A-Za-z0-9_-]+/);
+      const m = notes.match(/https?:\\/\\/(?:www\\.)?(?:youtube\\.com\\/watch\\?v=|youtu\\.be\\/)[A-Za-z0-9_-]+/);
       return m ? m[0] : '';
     }
 
@@ -1012,7 +1012,7 @@ def index():
         const idx = renderedCount + offset;
         const owned = isItemOwned(item[colMap.status]);
         const tatUrl = extractVideoUrl(item);
-        const tatBadge = tatUrl ? ' <span style="background:rgba(217,155,82,0.2);color:#E8B372;border:1px solid #C88A4B;border-radius:6px;padding:1px 6px;font-size:0.72rem;font-weight:800;">â–¶ TALKED ABOUT</span>' : '';
+        const tatBadge = tatUrl ? ' <span style="background:rgba(217,155,82,0.2);color:#E8B372;border:1px solid #C88A4B;border-radius:6px;padding:1px 6px;font-size:0.72rem;font-weight:800;">? TALKED ABOUT</span>' : '';
         const catId = (colMap.catalog_id && item[colMap.catalog_id]) ? `[${item[colMap.catalog_id]}] ` : '';
         const title = item[colMap.title] || 'Untitled';
         const author = item[colMap.creator] || '';
@@ -1020,8 +1020,8 @@ def index():
         const subVal = (colMap.sub_category && item[colMap.sub_category]) || (colMap.parent_set && item[colMap.parent_set]) || '';
         const subCat = subVal ? ` (${subVal})` : '';
         const num = item[colMap.series_num] ? ` #${item[colMap.series_num]}` : '';
-        const pub = (colMap.publisher && item[colMap.publisher]) ? ` â€¢ ${item[colMap.publisher]}` : '';
-        const pages = (colMap.page_count && item[colMap.page_count]) ? ` â€¢ ${item[colMap.page_count]}p` : '';
+        const pub = (colMap.publisher && item[colMap.publisher]) ? ` • ${item[colMap.publisher]}` : '';
+        const pages = (colMap.page_count && item[colMap.page_count]) ? ` • ${item[colMap.page_count]}p` : '';
         const cov = colMap.cover_url ? (item[colMap.cover_url] || '') : '';
 
         const card = document.createElement('div');
@@ -1040,7 +1040,7 @@ def index():
         const body = document.createElement('div');
         body.className = 'card-body';
         body.innerHTML = `<div class="card-title"><span style="color:#E2B475;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
-          `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' â€¢ ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
+          `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
         card.appendChild(body);
 
         const badge = document.createElement('span');
@@ -1063,7 +1063,7 @@ def index():
       if (!activeBook) return;
       document.getElementById('dTitle').textContent = activeBook[colMap.title] || 'Book Details';
       document.getElementById('dAuthor').textContent = activeBook[colMap.creator] || 'Unknown Author';
-      const cid = (colMap.catalog_id && activeBook[colMap.catalog_id]) ? `${activeBook[colMap.catalog_id]} â€¢ ` : '';
+      const cid = (colMap.catalog_id && activeBook[colMap.catalog_id]) ? `${activeBook[colMap.catalog_id]} • ` : '';
       const ser = activeBook[colMap.series] || '';
       const subVal = (colMap.sub_category && activeBook[colMap.sub_category]) || (colMap.parent_set && activeBook[colMap.parent_set]) || '';
       const subCat = subVal ? ` (${subVal})` : '';
@@ -1123,7 +1123,7 @@ def index():
         body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url })
       });
       if (!res.ok) {
-        alert('Save failed â€” check your Admin PIN.');
+        alert('Save failed — check your Admin PIN.');
         return;
       }
       closeModal('detailModal');
@@ -1183,7 +1183,7 @@ def index():
       let afterBreak = true;
       return words.map((w, idx) => {
         const isLast = idx === words.length - 1;
-        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?â€¦]*)$/);
+        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?…]*)$/);
         if (!m || !m[2]) return w;
         const [, lead, core, trail] = m;
         const up = core.toUpperCase();
@@ -1197,7 +1197,7 @@ def index():
         else if (!afterBreak && !isLast && minor.has(low)) fixed = low;
         else fixed = core[0].toUpperCase() + core.slice(1).toLowerCase();
         const out = lead + fixed + trail;
-        afterBreak = /[:/â€“â€”-]$/.test(out);
+        afterBreak = /[:/–—-]$/.test(out);
         return out;
       }).join(' ');
     }
@@ -1238,8 +1238,8 @@ def index():
       const reason = matchedBy === 'isbn' ? 'Matched by ISBN' : 'Possible title match in catalog';
       alertBox.innerHTML =
         `<div style="font-weight:800;color:${badgeColor};margin-bottom:4px;">${label}</div>` +
-        `<div><strong>${title}${tatBadge}</strong>${author ? ' â€” ' + author : ''}</div>` +
-        `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} â€¢ ${reason}</div>` +
+        `<div><strong>${title}${tatBadge}</strong>${author ? ' — ' + author : ''}</div>` +
+        `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} • ${reason}</div>` +
         `<button type="button" class="${owned ? 'green' : 'primary'}" style="width:100%;" id="openMatchBtn">View / Edit Existing Record (Avoid Duplicate)</button>`;
       document.getElementById('openMatchBtn').onclick = () => openExistingMatch(m);
     }
@@ -1247,7 +1247,7 @@ def index():
     function openScanner() {
       openAddModal();
       if (typeof Html5Qrcode === 'undefined') {
-        document.getElementById('scanMsg').textContent = 'Camera library still loading â€” enter ISBN manually or retry in a second.';
+        document.getElementById('scanMsg').textContent = 'Camera library still loading — enter ISBN manually or retry in a second.';
         return;
       }
       try {
@@ -1261,7 +1261,7 @@ def index():
           (decodedText) => {
             const digits = decodedText.replace(/[^0-9]/g, '');
             if (digits.length === 12 || (digits.length === 13 && !digits.startsWith('978') && !digits.startsWith('979'))) {
-              document.getElementById('scanMsg').textContent = `Ignored retail UPC (${digits}) â€” scan the 978 ISBN barcode (usually inside the front cover).`;
+              document.getElementById('scanMsg').textContent = `Ignored retail UPC (${digits}) — scan the 978 ISBN barcode (usually inside the front cover).`;
               return;
             }
             document.getElementById('manualIsbn').value = digits;
@@ -1310,7 +1310,7 @@ def index():
         console.warn('Duplicate check warning:', e);
       }
 
-      document.getElementById('scanMsg').textContent = 'Not matched by ISBN â€” checking Google Books & Open Library...';
+      document.getElementById('scanMsg').textContent = 'Not matched by ISBN — checking Google Books & Open Library...';
       try {
         const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
         const d = await res.json();
@@ -1320,7 +1320,7 @@ def index():
         if (d.pub_date) document.getElementById('addPubDate').value = d.pub_date;
         if (d.cover_url) document.getElementById('addCoverUrl').value = d.cover_url;
         if (d.description) document.getElementById('addDesc').value = d.description;
-        document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online â€” enter details below.';
+        document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online — enter details below.';
 
         if (d.title) {
           const titleCheck = await fetch(`/api/check_duplicate?title=${encodeURIComponent(d.title)}`);
@@ -1359,7 +1359,7 @@ def index():
         })
       });
       if (!res.ok) {
-        alert('Could not add book â€” verify Admin PIN.');
+        alert('Could not add book — verify Admin PIN.');
         return;
       }
       closeScanner();
