@@ -378,6 +378,35 @@ def suggest_items(q: str = ""):
     """
     params.extend([term, term, term])
     rows = turso_exec(sql, params)
+    for r in rows:
+        r.setdefault("kind", "Book")
+        r.setdefault("source_book", None)
+
+    try:
+        ss_sql = """
+            SELECT
+                id,
+                title,
+                author AS creator,
+                series,
+                read_status AS status,
+                source_book,
+                'Short Story' AS kind,
+                '' AS description
+            FROM short_stories
+            WHERE COALESCE(title, '') LIKE ?
+               OR COALESCE(author, '') LIKE ?
+               OR COALESCE(source_book, '') LIKE ?
+            ORDER BY
+                CASE WHEN COALESCE(title, '') LIKE ? THEN 1 ELSE 2 END,
+                title ASC
+            LIMIT 15;
+        """
+        ss_rows = turso_exec(ss_sql, [term, term, term, term])
+        rows.extend(ss_rows)
+    except Exception:
+        pass
+
     return {"query": term_raw, "count": len(rows), "results": rows}
 
 
@@ -1374,4 +1403,48 @@ async function quickSuggest(kw) {
 </script>
 </body>
 </html>"""
+
+
+@app.get("/api/author_search")
+async def api_author_search(q: str = ""):
+    """Return both catalog_items (books) and short_stories matching an author query."""
+    term = (q or "").strip()
+    if not term:
+        return {"query": term, "results": []}
+    pattern = f"%{term}%"
+    sql = """
+    SELECT
+        ci.id AS id,
+        ci.title AS title,
+        ci.creator AS author,
+        ci.series_era AS series,
+        CASE
+            WHEN MAX(CASE WHEN uc.consumed IN (1, '1', 'Read', 'Yes', 'true', 'True') THEN 1 ELSE 0 END) = 1 THEN 'Read'
+            ELSE 'Unread'
+        END AS read_status,
+        'Book' AS kind,
+        NULL AS source_book
+    FROM catalog_items ci
+    LEFT JOIN user_copies uc ON uc.catalog_item_id = ci.id
+    WHERE ci.creator LIKE ?
+    GROUP BY ci.id
+
+    UNION ALL
+
+    SELECT
+        id,
+        title,
+        author,
+        series,
+        read_status,
+        'Short Story' AS kind,
+        source_book
+    FROM short_stories
+    WHERE author LIKE ?
+
+    ORDER BY kind ASC, title ASC
+    LIMIT 100;
+    """
+    rows = turso_exec(sql, [pattern, pattern])
+    return {"query": term, "results": rows}
 
