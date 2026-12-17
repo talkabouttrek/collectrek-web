@@ -1401,6 +1401,40 @@ async function quickSuggest(kw) {
   }
 }
 </script>
+
+<script>
+async function toggleRead(id, kind, checkboxEl) {
+  const isRead = checkboxEl.checked;
+  checkboxEl.disabled = true;
+  try {
+    const res = await fetch('/api/toggle_read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, kind: kind || 'Book', read: isRead })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      checkboxEl.checked = !isRead;
+      alert('Could not save Read status: ' + (data.error || 'Unknown error'));
+    }
+  } catch (err) {
+    checkboxEl.checked = !isRead;
+    alert('Network error saving Read status.');
+  } finally {
+    checkboxEl.disabled = false;
+  }
+}
+
+function renderReadCheckbox(id, kind, isRead) {
+  const safeKind = (kind || 'Book').replace(/'/g, "\\'");
+  const checked = isRead ? 'checked' : '';
+  return `<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:13px;" onclick="event.stopPropagation();">
+    <input type="checkbox" ${checked} onchange="toggleRead(${id}, '${safeKind}', this)" style="width:18px;height:18px;cursor:pointer;" />
+    <span>Read</span>
+  </label>`;
+}
+</script>
+
 </body>
 </html>"""
 
@@ -1447,4 +1481,41 @@ async def api_author_search(q: str = ""):
     """
     rows = turso_exec(sql, [pattern, pattern])
     return {"query": term, "results": rows}
+
+
+@app.post("/api/toggle_read")
+async def api_toggle_read(payload: dict):
+    """Toggle Read/Unread status for either a Book (user_copies.consumed) or a Short Story (short_stories.read_status)."""
+    item_id = payload.get("id")
+    kind = (payload.get("kind") or "Book").strip()
+    is_read = bool(payload.get("read", False))
+
+    if item_id is None:
+        return {"ok": False, "error": "Missing id"}
+
+    if kind == "Short Story":
+        new_status = "Read" if is_read else "Unread"
+        turso_exec(
+            "UPDATE short_stories SET read_status = ? WHERE id = ?;",
+            [new_status, int(item_id)],
+        )
+        return {"ok": True, "id": item_id, "kind": kind, "read": is_read, "status": new_status}
+
+    # Default: Book (catalog_items -> user_copies.consumed)
+    val = 1 if is_read else 0
+    existing = turso_exec(
+        "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
+        [int(item_id)],
+    )
+    if existing:
+        turso_exec(
+            "UPDATE user_copies SET consumed = ? WHERE catalog_item_id = ?;",
+            [val, int(item_id)],
+        )
+    else:
+        turso_exec(
+            "INSERT INTO user_copies (catalog_item_id, status, consumed) VALUES (?, 'Wishlisted', ?);",
+            [int(item_id), val],
+        )
+    return {"ok": True, "id": item_id, "kind": "Book", "read": is_read, "status": "Read" if is_read else "Unread"}
 
