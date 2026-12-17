@@ -336,6 +336,51 @@ def get_filters():
     }
 
 
+@app.get("/api/suggest")
+def suggest_items(q: str = ""):
+    """Inline keyword suggestion search across title, creator, series, description, and notes."""
+    term_raw = (q or "").strip()
+    if len(term_raw) < 2:
+        return {"query": term_raw, "count": 0, "results": []}
+    term = f"%{term_raw}%"
+    where_parts = [
+        f'COALESCE("{COLS["title"]}", "") LIKE ?',
+        f'COALESCE("{COLS["creator"]}", "") LIKE ?',
+        f'COALESCE("{COLS["series"]}", "") LIKE ?',
+        f'COALESCE("{COLS["notes"]}", "") LIKE ?',
+    ]
+    params = [term, term, term, term]
+    if COLS.get("description"):
+        where_parts.append(f'COALESCE("{COLS["description"]}", "") LIKE ?')
+        params.append(term)
+    where_sql = " OR ".join(where_parts)
+    desc_sel = f'"{COLS["description"]}" AS description' if COLS.get("description") else "'' AS description"
+    sql = f"""
+        SELECT
+            rowid AS _rowid,
+            "{COLS["id"]}" AS id,
+            "{COLS["title"]}" AS title,
+            "{COLS["creator"]}" AS creator,
+            "{COLS["series"]}" AS series,
+            "{COLS["status"]}" AS status,
+            {desc_sel}
+        FROM catalog_items
+        WHERE {where_sql}
+        ORDER BY
+            CASE
+                WHEN COALESCE("{COLS["title"]}", "") LIKE ? THEN 1
+                WHEN COALESCE("{COLS["series"]}", "") LIKE ? THEN 2
+                WHEN COALESCE("{COLS["creator"]}", "") LIKE ? THEN 3
+                ELSE 4
+            END,
+            "{COLS["title"]}" ASC
+        LIMIT 25;
+    """
+    params.extend([term, term, term])
+    rows = turso_exec(sql, params)
+    return {"query": term_raw, "count": len(rows), "results": rows}
+
+
 @app.get("/api/items")
 def get_items(q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = ""):
     rows = query_filtered_items(
@@ -676,6 +721,14 @@ def index():
       <button class="green" onclick="openAddModal()">+ Add</button>
     </div>
     <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
+    <div id="suggestChips" style="display:flex;gap:6px;overflow-x:auto;padding:4px 0 2px;">
+      <button type="button" onclick="quickSuggest('Spock')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Spock</button>
+      <button type="button" onclick="quickSuggest('TOS')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">TOS</button>
+      <button type="button" onclick="quickSuggest('Time Travel')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Time Travel</button>
+      <button type="button" onclick="quickSuggest('Borg')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Borg</button>
+      <button type="button" onclick="quickSuggest('Q')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Q</button>
+    </div>
+    <div id="suggestBox" style="display:none;margin-top:4px;padding:6px 8px;border:1px solid #334;border-radius:8px;background:#111622;font-size:13px;"></div>
     <div class="row filters">
       <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
       <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
@@ -1289,6 +1342,36 @@ def index():
     loadItems();
   </script>
   <script src="/static/lcars_web.js?v=4"></script>
+<script>
+async function quickSuggest(kw) {
+  const inp = document.getElementById('searchInput');
+  const box = document.getElementById('suggestBox');
+  if (inp) {
+    inp.value = kw;
+    if (typeof debouncedLoad === 'function') debouncedLoad();
+  }
+  if (!box) return;
+  box.style.display = 'block';
+  box.textContent = 'Searching suggestions for "' + kw + '"...';
+  try {
+    const res = await fetch('/api/suggest?q=' + encodeURIComponent(kw));
+    const data = await res.json();
+    if (!data.results || !data.results.length) {
+      box.innerHTML = 'No keyword matches for "' + kw + '".';
+      return;
+    }
+    box.innerHTML = '<div style="margin-bottom:4px;color:#9ab;">' + data.count + ' suggestion' + (data.count === 1 ? '' : 's') + ' (incl. descriptions &amp; notes)</div>' +
+      data.results.slice(0, 8).map(r =>
+        '<div style="padding:3px 0;border-top:1px solid #222b3a;display:flex;justify-content:space-between;gap:8px;">' +
+          '<span><strong>' + (r.title || 'Untitled') + '</strong> <small style="color:#89a;">' + (r.creator || '') + '</small></span>' +
+          '<span style="color:#9ab;white-space:nowrap;">' + (r.status || '') + '</span>' +
+        '</div>'
+      ).join('');
+  } catch (e) {
+    box.textContent = 'Suggestion search failed.';
+  }
+}
+</script>
 </body>
 </html>"""
 
