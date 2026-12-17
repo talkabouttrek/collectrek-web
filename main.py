@@ -1,1532 +1,1603 @@
-import os
-import re
-import html
-import urllib.parse
-import requests
-from datetime import datetime
-from typing import Optional
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from dotenv import load_dotenv
-
-load_dotenv()
-
-TURSO_URL = (os.getenv("TURSO_URL") or "").strip().replace("libsql://", "https://")
-TURSO_TOKEN = (os.getenv("TURSO_TOKEN") or "").strip()
-ADMIN_PIN = (os.getenv("ADMIN_PIN") or "1701").strip()
-
-app = FastAPI(title="CollecTrek Web")
-if os.path.isdir("static"):
-    app.mount("/static", StaticFiles(directory="static"), name="static")
-
-
-def _turso_arg(val):
-    if val is None:
-        return {"type": "null"}
-    if isinstance(val, bool):
-        return {"type": "integer", "value": "1" if val else "0"}
-    if isinstance(val, int):
-        return {"type": "integer", "value": str(val)}
-    if isinstance(val, float):
-        return {"type": "float", "value": val}
-    return {"type": "text", "value": str(val)}
-
-
-def turso_exec(sql: str, params: list = None) -> list:
-    if not TURSO_URL or not TURSO_TOKEN:
-        raise RuntimeError("Missing TURSO_URL or TURSO_TOKEN in environment")
-    stmt = {"sql": sql}
-    if params:
-        stmt["args"] = [_turso_arg(p) for p in params]
-    payload = {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
-    resp = requests.post(
-        f"{TURSO_URL}/v2/pipeline",
-        headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
-        json=payload,
-        timeout=20,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    res0 = data["results"][0]
-    if res0.get("type") == "error":
-        raise RuntimeError(res0.get("error", {}).get("message", "Turso SQL error"))
-    exec_res = res0["response"]["result"]
-    cols = [c["name"] for c in exec_res.get("cols", [])]
-    rows = []
-    for raw_row in exec_res.get("rows", []):
-        row_dict = {}
-        for idx, cell in enumerate(raw_row):
-            val = cell.get("value") if cell.get("type") != "null" else None
-            if cell.get("type") == "integer" and val is not None:
-                try:
-                    val = int(val)
-                except ValueError:
-                    pass
-            row_dict[cols[idx]] = val
-        rows.append(row_dict)
-    return rows
-
-
-def detect_columns():
-    try:
-        info = turso_exec("PRAGMA table_info(catalog_items);")
-        all_cols = [r["name"] for r in info]
-    except Exception:
-        all_cols = [
-            "id", "catalog_id", "title", "creator", "series_era", "sub_category",
-            "parent_set", "series_num", "pub_date", "isbn", "publisher",
-            "cover_artist", "page_count", "cover_url", "description", "status", "notes", "video_url"
-        ]
-    lower_map = {c.lower(): c for c in all_cols}
-    return {
-        "all": all_cols,
-        "id": lower_map.get("id", "rowid"),
-        "catalog_id": lower_map.get("catalog_id", ""),
-        "title": lower_map.get("title", "title"),
-        "creator": lower_map.get("creator", "creator"),
-        "series": lower_map.get("series_era", "series_era"),
-        "sub_category": lower_map.get("sub_category", lower_map.get("parent_set", "")),
-        "parent_set": lower_map.get("parent_set", ""),
-        "series_num": lower_map.get("series_num", "series_num"),
-        "pub_date": lower_map.get("pub_date", "pub_date"),
-        "isbn": lower_map.get("isbn", "isbn"),
-        "publisher": lower_map.get("publisher", ""),
-        "cover_artist": lower_map.get("cover_artist", ""),
-        "page_count": lower_map.get("page_count", ""),
-        "cover_url": lower_map.get("cover_url", ""),
-        "description": lower_map.get("description", ""),
-        "status": lower_map.get("status", "status"),
-        "notes": lower_map.get("notes", "notes"),
-        "video_url": lower_map.get("video_url", ""),
-    }
-
-
-COLS = detect_columns()
-
-
-def _sub_expr() -> str:
-    if COLS.get("sub_category") and COLS.get("parent_set") and COLS["sub_category"] != COLS["parent_set"]:
-        return f'COALESCE(NULLIF(TRIM("{COLS["sub_category"]}"), \'\'), NULLIF(TRIM("{COLS["parent_set"]}"), \'\'), \'\')'
-    if COLS.get("sub_category"):
-        return f'TRIM(COALESCE("{COLS["sub_category"]}", \'\'))'
-    return "''"
-
-
-def query_filtered_items(
-    q: str = "",
-    view: str = "all",
-    series: str = "",
-    sub_series: str = "",
-    author: str = "",
-    artist: str = "",
-    include_desc: bool = False,
-):
-    if include_desc:
-        select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
-    else:
-        lite_cols = [c for c in COLS["all"] if c.lower() != "description"]
-        quoted = ", ".join(f'"{c}"' for c in lite_cols)
-        select_expr = f"rowid AS _rowid, {quoted}" if COLS["id"] == "rowid" else quoted
-
-    where = []
-    params = []
-
-    st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", \'\')))'
-    if view == "owned":
-        where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
-    elif view == "reviewed":
-        if COLS.get("video_url"):
-            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
-        else:
-            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
-    elif view == "wishlist":
-        where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
-
-    if series and series.strip() == "Read and Talked About":
-        if COLS.get("video_url"):
-            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
-        else:
-            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
-    elif series:
-        where.append(f'TRIM(COALESCE("{COLS["series"]}", \'\')) = ?')
-        params.append(series)
-    if sub_series and COLS.get("sub_category"):
-        where.append(f'{_sub_expr()} = ?')
-        params.append(sub_series)
-    if author:
-        where.append(f'TRIM(COALESCE("{COLS["creator"]}", \'\')) = ?')
-        params.append(author)
-    if artist and COLS["cover_artist"]:
-        where.append(f'TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) = ?')
-        params.append(artist)
-
-    if q.strip():
-        like = f"%{q.strip().lower()}%"
-        search_fields = [COLS["title"], COLS["creator"], COLS["series"], COLS["isbn"], COLS["notes"]]
-        for opt in ("catalog_id", "sub_category", "publisher", "cover_artist", "description"):
-            if COLS.get(opt):
-                search_fields.append(COLS[opt])
-        or_parts = [f'LOWER(COALESCE("{col}", \'\')) LIKE ?' for col in search_fields]
-        where.append(f"({' OR '.join(or_parts)})")
-        params.extend([like] * len(or_parts))
-
-    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
-    order_prefix = f'COALESCE("{COLS["catalog_id"]}", \'\'), ' if COLS.get("catalog_id") else ""
-    sql = (
-        f'SELECT {select_expr} FROM catalog_items {where_sql} '
-        f'ORDER BY {order_prefix}COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
-    )
-    return turso_exec(sql, params)
-
-
-
-MINOR_WORDS = {
-    "a", "an", "the", "and", "but", "or", "for", "nor",
-    "on", "at", "to", "from", "by", "of", "in", "with", "as", "per", "via"
-}
-FORCE_UPPER = {
-    "TOS", "TNG", "DS9", "VOY", "ENT", "DIS", "PIC", "SNW", "LD", "PRO", "SFA",
-    "USS", "IKS", "I.K.S.", "NCC", "NX", "IDW", "DK", "RPG", "TV", "USA", "UK",
-    "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "Q"
-}
-SPECIAL_EXACT = {
-    "spock": "Spock", "trek": "Trek", "wreck": "Wreck", "starfleet": "Starfleet",
-    "klingon": "Klingon", "romulan": "Romulan", "vulcan": "Vulcan", "ferengi": "Ferengi",
-    "cardassian": "Cardassian", "bajoran": "Bajoran", "enterprise": "Enterprise",
-    "voyager": "Voyager", "defiant": "Defiant", "discovery": "Discovery",
-    "picard": "Picard", "janeway": "Janeway", "sisko": "Sisko", "kirk": "Kirk",
-    "data": "Data", "worf": "Worf", "q'onos": "Qo'noS", "qo'nos": "Qo'noS"
-}
-
-
-def smart_title_case(title: str) -> str:
-    if not title:
-        return ""
-    cleaned = re.sub(r"\s+", " ", title.replace("â€”", "—").replace("â€“", "–").strip())
-    words = cleaned.split(" ")
-    out = []
-    after_break = True
-    for idx, w in enumerate(words):
-        is_last = idx == len(words) - 1
-        m = re.match(r'^([("\'\[¿¡]*)(.*?)([)"\'\].,:;!?…]*)$', w)
-        if not m or not m.group(2):
-            out.append(w)
-            after_break = bool(re.search(r"[:/–—-]$", w))
-            continue
-        lead, core, trail = m.groups()
-        up, low = core.upper(), core.lower()
-        if up in FORCE_UPPER:
-            fixed = up
-        elif low in SPECIAL_EXACT:
-            fixed = SPECIAL_EXACT[low]
-        elif re.match(r"^(Mc|Mac)[A-Z]", core) or re.match(r"^(De|La|Le|Van|Von|O')[A-Z]", core):
-            fixed = core
-        elif not (after_break or is_last) and low in MINOR_WORDS:
-            fixed = low
-        elif low.startswith("o'") and len(low) > 2:
-            fixed = "O'" + low[2].upper() + low[3:]
-        else:
-            fixed = core[0].upper() + core[1:].lower()
-        tok = f"{lead}{fixed}{trail}"
-        out.append(tok)
-        after_break = bool(re.search(r"[:/–—-]$", tok))
-    return " ".join(out)
-
-
-def normalize_person_name(raw: str) -> str:
-    text = re.sub(r"\s+", " ", (raw or "").strip())
-    text = re.sub(r"(?:,\s*|\s+\()(?:ed\.?|eds\.?|editor|editors|undifferentiated)\)?\s*$", "", text, flags=re.I)
-    if not text:
-        return ""
-    parts = re.split(r"\s*;\s*|\s+and\s+|\s*&\s*", text)
-    people = []
-    for p in parts:
-        p = p.strip(" ,")
-        if not p:
-            continue
-        if "," in p:
-            last_p, first_p = [x.strip() for x in p.split(",", 1)]
-            if first_p and last_p and " " not in last_p:
-                p = f"{first_p} {last_p}"
-        words = []
-        for tok in p.split(" "):
-            low = tok.lower()
-            if re.match(r"^([a-z]\.)+$", low):
-                words.append(low.upper())
-            elif low.startswith("mc") and len(low) > 2:
-                words.append("Mc" + low[2].upper() + low[3:])
-            elif low == "decandido":
-                words.append("DeCandido")
-            elif low in ("van", "von", "de", "del", "di", "da", "le", "la"):
-                words.append(low.capitalize())
-            else:
-                words.append(tok[0].upper() + tok[1:] if tok else tok)
-        formatted = " ".join(words)
-        if formatted and formatted not in people:
-            people.append(formatted)
-    if len(people) <= 1:
-        return people[0] if people else ""
-    if len(people) == 2:
-        return f"{people[0]} and {people[1]}"
-    return ", ".join(people[:-1]) + f", and {people[-1]}"
-
-
-class StatusUpdate(BaseModel):
-    pin: str
-    status: str
-    notes: Optional[str] = None
-    video_url: Optional[str] = None
-
-
-class NewBookPayload(BaseModel):
-    pin: str
-    title: str
-    creator: str = ""
-    series_era: str = "Scanned / Added"
-    sub_category: str = ""
-    series_num: str = ""
-    pub_date: str = ""
-    isbn: str = ""
-    publisher: str = ""
-    cover_artist: str = ""
-    page_count: Optional[int] = None
-    cover_url: str = ""
-    description: str = ""
-    status: str = "Owned"
-    notes: str = ""
-    video_url: str = ""
-
-
-@app.get("/api/filters")
-def get_filters():
-    series_rows = turso_exec(
-        f'SELECT DISTINCT TRIM("{COLS["series"]}") AS v FROM catalog_items '
-        f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' ORDER BY v ASC;'
-    )
-    author_rows = turso_exec(
-        f'SELECT DISTINCT TRIM("{COLS["creator"]}") AS v FROM catalog_items '
-        f'WHERE TRIM(COALESCE("{COLS["creator"]}", \'\')) != \'\' ORDER BY v ASC;'
-    )
-    artists = []
-    if COLS["cover_artist"]:
-        artist_rows = turso_exec(
-            f'SELECT DISTINCT TRIM("{COLS["cover_artist"]}") AS v FROM catalog_items '
-            f'WHERE TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) != \'\' ORDER BY v ASC;'
-        )
-        artists = [r["v"] for r in artist_rows if r.get("v")]
-
-    sub_map = {}
-    if COLS.get("sub_category"):
-        sub_rows = turso_exec(
-            f'SELECT DISTINCT TRIM("{COLS["series"]}") AS s, {_sub_expr()} AS sub FROM catalog_items '
-            f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' AND {_sub_expr()} != \'\' ORDER BY s ASC, sub ASC;'
-        )
-        for sr in sub_rows:
-            if sr.get("s") and sr.get("sub"):
-                sub_map.setdefault(sr["s"], []).append(sr["sub"])
-
-    return {
-        "series": [r["v"] for r in series_rows if r.get("v")],
-        "subSeriesMap": sub_map,
-        "authors": [r["v"] for r in author_rows if r.get("v")],
-        "artists": artists,
-        "colMap": COLS,
-    }
-
-
-@app.get("/api/suggest")
-def suggest_items(q: str = ""):
-    """Inline keyword suggestion search across title, creator, series, description, and notes."""
-    term_raw = (q or "").strip()
-    if len(term_raw) < 2:
-        return {"query": term_raw, "count": 0, "results": []}
-    term = f"%{term_raw}%"
-    where_parts = [
-        f'COALESCE("{COLS["title"]}", "") LIKE ?',
-        f'COALESCE("{COLS["creator"]}", "") LIKE ?',
-        f'COALESCE("{COLS["series"]}", "") LIKE ?',
-        f'COALESCE("{COLS["notes"]}", "") LIKE ?',
-    ]
-    params = [term, term, term, term]
-    if COLS.get("description"):
-        where_parts.append(f'COALESCE("{COLS["description"]}", "") LIKE ?')
-        params.append(term)
-    where_sql = " OR ".join(where_parts)
-    desc_sel = f'"{COLS["description"]}" AS description' if COLS.get("description") else "'' AS description"
-    sql = f"""
-        SELECT
-            rowid AS _rowid,
-            "{COLS["id"]}" AS id,
-            "{COLS["title"]}" AS title,
-            "{COLS["creator"]}" AS creator,
-            "{COLS["series"]}" AS series,
-            "{COLS["status"]}" AS status,
-            {desc_sel}
-        FROM catalog_items
-        WHERE {where_sql}
-        ORDER BY
-            CASE
-                WHEN COALESCE("{COLS["title"]}", "") LIKE ? THEN 1
-                WHEN COALESCE("{COLS["series"]}", "") LIKE ? THEN 2
-                WHEN COALESCE("{COLS["creator"]}", "") LIKE ? THEN 3
-                ELSE 4
-            END,
-            "{COLS["title"]}" ASC
-        LIMIT 25;
-    """
-    params.extend([term, term, term])
-    rows = turso_exec(sql, params)
-    for r in rows:
-        r.setdefault("kind", "Book")
-        r.setdefault("source_book", None)
-
-    try:
-        ss_sql = """
-            SELECT
-                id,
-                title,
-                author AS creator,
-                series,
-                read_status AS status,
-                source_book,
-                'Short Story' AS kind,
-                '' AS description
-            FROM short_stories
-            WHERE COALESCE(title, '') LIKE ?
-               OR COALESCE(author, '') LIKE ?
-               OR COALESCE(source_book, '') LIKE ?
-            ORDER BY
-                CASE WHEN COALESCE(title, '') LIKE ? THEN 1 ELSE 2 END,
-                title ASC
-            LIMIT 15;
-        """
-        ss_rows = turso_exec(ss_sql, [term, term, term, term])
-        rows.extend(ss_rows)
-    except Exception:
-        pass
-
-    return {"query": term_raw, "count": len(rows), "results": rows}
-
-
-@app.get("/api/items")
-def get_items(q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = ""):
-    rows = query_filtered_items(
-        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=False
-    )
-    return {"items": rows, "colMap": COLS}
-
-
-@app.get("/api/item/{item_id}")
-def get_single_item(item_id: str):
-    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-    rows = turso_exec(f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {where_col} = ? LIMIT 1;", [item_id])
-    if not rows:
-        raise HTTPException(status_code=404, detail="Item not found")
-    return {"item": rows[0]}
-
-
-@app.post("/api/item/{item_id}/status")
-def update_item_status(item_id: str, body: StatusUpdate):
-    if body.pin.strip() != ADMIN_PIN:
-        raise HTTPException(status_code=403, detail="Invalid PIN")
-    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-    sets = [f'"{COLS["status"]}" = ?']
-    params = [body.status]
-    if body.notes is not None:
-        sets.append(f'"{COLS["notes"]}" = ?')
-        params.append(body.notes)
-    if body.video_url is not None and COLS.get("video_url"):
-        sets.append(f'"{COLS["video_url"]}" = ?')
-        params.append(body.video_url.strip())
-    params.append(item_id)
-    turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
-    return {"ok": True}
-
-
-@app.post("/api/items")
-def create_item(body: NewBookPayload):
-    if body.pin.strip() != ADMIN_PIN:
-        raise HTTPException(status_code=403, detail="Invalid PIN")
-    col_values = {
-        COLS["title"]: smart_title_case(body.title.strip()),
-        COLS["creator"]: normalize_person_name(body.creator.strip()),
-        COLS["series"]: body.series_era.strip() or "Scanned / Added",
-        COLS["series_num"]: body.series_num.strip(),
-        COLS["pub_date"]: body.pub_date.strip(),
-        COLS["isbn"]: re.sub(r"[^0-9Xx]", "", body.isbn or ""),
-        COLS["status"]: body.status.strip() or "Owned",
-        COLS["notes"]: body.notes.strip(),
-    }
-    if COLS.get("sub_category") and body.sub_category.strip():
-        col_values[COLS["sub_category"]] = body.sub_category.strip()
-    if COLS.get("parent_set") and body.sub_category.strip():
-        col_values[COLS["parent_set"]] = body.sub_category.strip()
-    if COLS["publisher"]:
-        col_values[COLS["publisher"]] = body.publisher.strip()
-    if COLS["cover_artist"]:
-        col_values[COLS["cover_artist"]] = body.cover_artist.strip()
-    if COLS["page_count"] and body.page_count is not None:
-        col_values[COLS["page_count"]] = body.page_count
-    if COLS["cover_url"]:
-        col_values[COLS["cover_url"]] = body.cover_url.strip()
-    if COLS["description"]:
-        col_values[COLS["description"]] = body.description.strip()
-    if COLS.get("video_url") and body.video_url.strip():
-        col_values[COLS["video_url"]] = body.video_url.strip()
-
-    if "media_type" in [c.lower() for c in COLS["all"]]:
-        col_values["media_type"] = "Book - Fiction"
-
-    cols_sql = ", ".join(f'"{k}"' for k in col_values.keys())
-    placeholders = ", ".join(["?"] * len(col_values))
-    turso_exec(f"INSERT INTO catalog_items ({cols_sql}) VALUES ({placeholders});", list(col_values.values()))
-    return {"ok": True}
-
-
-def isbn13_to_10(isbn13: str) -> str:
-    d = re.sub(r"[^0-9]", "", isbn13 or "")
-    if len(d) != 13 or not d.startswith("978"):
-        return ""
-    core = d[3:12]
-    total = sum((10 - i) * int(ch) for i, ch in enumerate(core))
-    rem = 11 - (total % 11)
-    chk = "0" if rem == 11 else ("X" if rem == 10 else str(rem))
-    return core + chk
-
-
-def isbn10_to_13(isbn10: str) -> str:
-    d = re.sub(r"[^0-9Xx]", "", isbn10 or "").upper()
-    if len(d) != 10:
-        return ""
-    core = "978" + d[:9]
-    total = sum((1 if i % 2 == 0 else 3) * int(ch) for i, ch in enumerate(core))
-    chk = (10 - (total % 10)) % 10
-    return core + str(chk)
-
-
-@app.get("/api/check_duplicate")
-def check_duplicate(isbn: str = "", title: str = ""):
-    clean = re.sub(r"[^0-9Xx]", "", isbn or "").upper()
-    candidates = set()
-    if clean:
-        candidates.add(clean)
-        if len(clean) == 13:
-            i10 = isbn13_to_10(clean)
-            if i10:
-                candidates.add(i10)
-        elif len(clean) == 10:
-            i13 = isbn10_to_13(clean)
-            if i13:
-                candidates.add(i13)
-
-    if candidates:
-        norm_sql = f"REPLACE(REPLACE(UPPER(TRIM(COALESCE(\"{COLS['isbn']}\", ''))), '-', ''), ' ', '')"
-        placeholders = ", ".join(["?"] * len(candidates))
-        matches = turso_exec(
-            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {norm_sql} IN ({placeholders}) LIMIT 5;",
-            list(candidates),
-        )
-        if matches:
-            return {"matches": matches, "matchedBy": "isbn"}
-
-    clean_t = re.sub(r"\(.*?\)", "", title or "").strip().lower()
-    clean_t = re.sub(r"^star trek:\s*", "", clean_t).strip()
-    if len(clean_t) >= 4:
-        matches = turso_exec(
-            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE LOWER(COALESCE(\"{COLS['title']}\", '')) LIKE ? LIMIT 5;",
-            [f"%{clean_t}%"],
-        )
-        if matches:
-            return {"matches": matches, "matchedBy": "title"}
-
-    return {"matches": [], "matchedBy": None}
-
-
-@app.get("/api/lookup/{isbn}")
-def lookup_isbn_metadata(isbn: str):
-    clean = re.sub(r"[^0-9Xx]", "", isbn or "")
-    if not clean:
-        raise HTTPException(status_code=400, detail="Invalid ISBN")
-    out = {"isbn": clean}
-    headers = {"User-Agent": "CollecTrek-Mobile/1.0"}
-
-    try:
-        r = requests.get(
-            "https://www.googleapis.com/books/v1/volumes",
-            params={"q": f"isbn:{clean}", "maxResults": 1},
-            headers=headers,
-            timeout=8,
-        )
-        if r.status_code == 200:
-            items = r.json().get("items") or []
-            if items:
-                vi = items[0].get("volumeInfo") or {}
-                imgs = vi.get("imageLinks") or {}
-                cov = (imgs.get("large") or imgs.get("medium") or imgs.get("thumbnail") or "").replace("&edge=curl", "")
-                if cov.startswith("http://"):
-                    cov = "https://" + cov[7:]
-                out.update({
-                    "title": smart_title_case((vi.get("title") or "").strip()),
-                    "creator": normalize_person_name(" and ".join(vi.get("authors") or [])),
-                    "pub_date": str(vi.get("publishedDate") or "").strip(),
-                    "publisher": (vi.get("publisher") or "").strip(),
-                    "page_count": vi.get("pageCount"),
-                    "cover_url": cov,
-                    "description": (vi.get("description") or "").strip(),
-                })
-    except Exception:
-        pass
-
-    try:
-        r = requests.get(f"https://openlibrary.org/isbn/{clean}.json", headers=headers, timeout=7)
-        if r.status_code == 200:
-            d = r.json()
-            if not out.get("title"):
-                out["title"] = smart_title_case((d.get("title") or "").strip())
-            if not out.get("pub_date"):
-                out["pub_date"] = str(d.get("publish_date") or "").strip()
-            if not out.get("publisher") and d.get("publishers"):
-                out["publisher"] = str(d["publishers"][0]).strip()
-            if not out.get("page_count") and d.get("number_of_pages"):
-                out["page_count"] = d.get("number_of_pages")
-            if not out.get("creator"):
-                names = []
-                for a in d.get("authors") or []:
-                    key = a.get("key")
-                    if key:
-                        ar = requests.get(f"https://openlibrary.org{key}.json", headers=headers, timeout=5)
-                        if ar.status_code == 200 and ar.json().get("name"):
-                            names.append(ar.json()["name"].strip())
-                out["creator"] = normalize_person_name(" and ".join(names))
-            if not out.get("cover_url"):
-                ol_cov = f"https://covers.openlibrary.org/b/isbn/{clean}-L.jpg?default=false"
-                hr = requests.head(ol_cov, headers=headers, timeout=5, allow_redirects=True)
-                if hr.status_code == 200:
-                    out["cover_url"] = ol_cov
-    except Exception:
-        pass
-
-    return out
-
-
-@app.get("/print", response_class=HTMLResponse)
-def printable_checklist(
-    q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = "", desc: int = 0
-):
-    rows = query_filtered_items(
-        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=bool(desc)
-    )
-    grouped = {}
-    for r in rows:
-        ser = (r.get(COLS["series"]) or "Uncategorized").strip()
-        sub = (r.get(COLS["sub_category"]) or r.get(COLS["parent_set"]) or "").strip() if COLS.get("sub_category") else ""
-        group_label = f"{ser} — {sub}" if sub else ser
-        grouped.setdefault(group_label, []).append(r)
-
-    blocks = []
-    for grp_name in sorted(grouped.keys()):
-        trs = []
-        for r in grouped[grp_name]:
-            st = str(r.get(COLS["status"]) or "").strip().lower()
-            chk = "&#9745;" if st in ("owned", "yes", "1", "true", "have") else "&#9744;"
-            cid = html.escape(str(r.get(COLS["catalog_id"]) or r.get(COLS["series_num"]) or ""))
-            title = html.escape(str(r.get(COLS["title"]) or ""))
-            creator = html.escape(str(r.get(COLS["creator"]) or ""))
-            pub = html.escape(str(r.get(COLS["publisher"]) or "")) if COLS.get("publisher") else ""
-            pdate = html.escape(str(r.get(COLS["pub_date"]) or ""))
-            isbn = html.escape(str(r.get(COLS["isbn"]) or ""))
-            syn_html = ""
-            if desc and COLS["description"] and r.get(COLS["description"]):
-                raw_d = str(r[COLS["description"]]).strip()
-                short_d = html.escape(raw_d[:360] + ("..." if len(raw_d) > 360 else ""))
-                syn_html = f'<div class="syn">{short_d}</div>'
-            trs.append(
-                f"<tr><td class='c'>{chk}</td><td class='m'>{cid}</td><td><strong>{title}</strong>{syn_html}</td>"
-                f"<td>{creator}</td><td>{pub}</td><td>{pdate}</td><td class='m'>{isbn}</td></tr>"
-            )
-        blocks.append(
-            f"<h2>{html.escape(grp_name)} ({len(grouped[grp_name])})</h2>"
-            f"<table><thead><tr><th>Have</th><th>ID</th><th>Title</th><th>Author</th><th>Publisher</th><th>Date</th><th>ISBN</th></tr></thead>"
-            f"<tbody>{''.join(trs)}</tbody></table>"
-        )
-
-    stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
-    return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CollecTrek Printable List</title>
-<style>
-  body {{ font-family: Arial, sans-serif; color: #111; margin: 18px; font-size: 9.5pt; }}
-  .bar {{ background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px; border-radius: 6px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }}
-  .bar button {{ background: #0f172a; color: #fff; border: none; padding: 8px 14px; border-radius: 5px; font-weight: bold; }}
-  h1 {{ margin: 0 0 4px 0; font-size: 16pt; }}
-  h2 {{ background: #e2e8f0; padding: 5px 8px; font-size: 11pt; margin: 16px 0 6px 0; border-left: 4px solid #0f172a; }}
-  table {{ width: 100%; border-collapse: collapse; }}
-  th, td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; vertical-align: top; }}
-  td.c {{ width: 28px; text-align: center; font-size: 12pt; }}
-  td.m {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
-  .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
-  @media print {{ .bar {{ display: none; }} }}
-</style></head><body>
-  <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
-  <h1>CollecTrek Checklist</h1>
-  {''.join(blocks)}
-</body></html>"""
-
-
-@app.get("/", response_class=HTMLResponse)
-def index():
-    return """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>CollecTrek</title>
-  <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#0B0D13">
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #0B0D13; color: #ECE6DC; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
-    header { background: #11151F; border-bottom: 2px solid #C88A4B; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
-    header h1 { margin: 0; font-size: 1.15rem; color: #E2B475; letter-spacing: 0.8px; font-weight: 800; }
-    .hdr-btns { display: flex; gap: 6px; }
-    button { background: #A685AB; color: #0B0D13; border: none; border-radius: 12px; padding: 7px 12px; font-weight: 800; font-size: 0.84rem; cursor: pointer; letter-spacing: 0.3px; }
-    button:hover { background: #C3A6C7; }
-    button.primary { background: #D99B52; color: #0B0D13; }
-    button.primary:hover { background: #E8B372; }
-    button.green { background: #7FA3CF; color: #0B0D13; }
-    button.green:hover { background: #9FBCE0; }
-    button.blue { background: #8FA8D6; color: #0B0D13; }
-    button.blue:hover { background: #ADC2E8; }
-    button.active { background: #D99B52; color: #0B0D13; box-shadow: 0 0 0 2px #F3EFE6 inset; }
-    .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #11151F; border-bottom: 1px solid #242C3D; }
-    .row { display: flex; gap: 6px; flex-wrap: wrap; }
-    input, select, textarea { background: #141925; color: #F5F2EB; border: 2px solid #7E9AC7; border-radius: 10px; padding: 8px 10px; font-size: 0.92rem; width: 100%; }
-    input:focus, select:focus, textarea:focus { outline: none; border-color: #D99B52; background: #192030; }
-    select:disabled { opacity: 0.45; border-color: #364156; }
-    .filters select { flex: 1; min-width: 110px; }
-    #statsBar { font-size: 0.82rem; color: #E2B475; font-weight: 700; padding: 2px 2px; }
-    #results { padding: 10px 12px 70px 12px; display: flex; flex-direction: column; gap: 8px; }
-    .card { background: #141925; border: 1px solid #2A3447; border-left: 4px solid #C88A4B; border-radius: 10px; padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
-    .card:active { border-color: #D99B52; background: #192030; }
-    .thumb { width: 46px; height: 70px; border-radius: 6px; object-fit: cover; background: #0B0D13; border: 1px solid #3A465E; flex-shrink: 0; }
-    .card-body { flex: 1; min-width: 0; }
-    .card-title { font-weight: 700; font-size: 0.98rem; color: #F3EFE6; margin-bottom: 3px; }
-    .card-meta { font-size: 0.82rem; color: #B8B2A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .badge { font-size: 0.72rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; flex-shrink: 0; letter-spacing: 0.3px; }
-    .badge.owned { background: rgba(127, 163, 207, 0.18); color: #9FBCE0; border: 1px solid #7FA3CF; }
-    .badge.wish { background: rgba(217, 155, 82, 0.18); color: #E2B475; border: 1px solid #D99B52; }
-    .modal { display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.84); z-index: 50; overflow-y: auto; padding: 16px 12px; }
-    .modal.open { display: block; }
-    .sheet { background: #11151F; border: 2px solid #9E7FA3; border-radius: 14px; max-width: 520px; margin: 0 auto; padding: 16px; }
-    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #242C3D; padding-bottom: 8px; }
-    .sheet-top h2 { margin: 0; font-size: 1.08rem; color: #E2B475; font-weight: 800; }
-    .detail-head { display: flex; gap: 12px; margin-bottom: 12px; }
-    .detail-cover { width: 92px; height: 140px; border-radius: 7px; object-fit: cover; background: #0B0D13; border: 1px solid #C88A4B; flex-shrink: 0; }
-    .syn-box { background: #0E121B; border: 1px solid #242C3D; border-radius: 8px; padding: 10px; font-size: 0.88rem; line-height: 1.48; color: #E6DFD3; margin: 10px 0; max-height: 180px; overflow-y: auto; }
-    #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
-    .field { margin-bottom: 8px; }
-    .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
-  </style>
-  <link rel="stylesheet" href="/static/lcars_web.css?v=4" />
-</head>
-<body>
-  <header>
-    <h1>COLLECTREK</h1>
-    <div class="hdr-btns">
-      <button onclick="openPrintableList()">Print</button>
-      <button class="blue" onclick="openScanner()">Scan ISBN</button>
-      <button id="pinBtn" onclick="promptPin()">Unlock Edit</button>
-    </div>
-  </header>
-
-  <div class="controls">
-    <div class="row">
-      <button id="btn-all" class="active" onclick="setView('all')">All</button>
-      <button id="btn-owned" onclick="setView('owned')">Owned</button>
-      <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
-      <button class="green" onclick="openAddModal()">+ Add</button>
-    </div>
-    <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
-    <div id="suggestChips" style="display:flex;gap:6px;overflow-x:auto;padding:4px 0 2px;">
-      <button type="button" onclick="quickSuggest('Spock')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Spock</button>
-      <button type="button" onclick="quickSuggest('TOS')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">TOS</button>
-      <button type="button" onclick="quickSuggest('Time Travel')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Time Travel</button>
-      <button type="button" onclick="quickSuggest('Borg')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Borg</button>
-      <button type="button" onclick="quickSuggest('Q')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Q</button>
-    </div>
-    <div id="suggestBox" style="display:none;margin-top:4px;padding:6px 8px;border:1px solid #334;border-radius:8px;background:#111622;font-size:13px;"></div>
-    <div class="row filters">
-      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
-      <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
-      <select id="authorFilter" onchange="loadItems()"><option value="">All Authors</option></select>
-      <select id="artistFilter" onchange="loadItems()"><option value="">All Cover Artists</option></select>
-    </div>
-    <div id="statsBar">Connecting to Turso...</div>
-  </div>
-
-  <div id="results">Loading catalog...</div>
-  <div style="text-align:center;padding-bottom:24px;">
-    <button id="loadMoreBtn" style="display:none;" onclick="renderMore()">Load More</button>
-  </div>
-
-  <!-- Detail Modal -->
-  <div id="detailModal" class="modal">
-    <div class="sheet">
-      <div class="sheet-top">
-        <h2 id="dTitle">Book Details</h2>
-        <button onclick="closeModal('detailModal')">Close</button>
-      </div>
-      <div class="detail-head">
-        <img id="dCover" class="detail-cover" src="" alt="" style="display:none;">
-        <div>
-          <div id="dAuthor" style="font-weight:700;margin-bottom:4px;"></div>
-          <div id="dSeries" style="font-size:0.84rem;color:#8FB8DE;margin-bottom:4px;"></div>
-          <div id="dMeta" style="font-size:0.8rem;color:#B8B2A6;line-height:1.4;"></div>
-        </div>
-      </div>
-      <div id="dSynopsisWrap" style="display:none;">
-        <div style="font-size:0.78rem;color:#E2B475;font-weight:700;">SYNOPSIS</div>
-        <div id="dSynopsis" class="syn-box"></div>
-      </div>
-      <div id="dTatMediaCard" style="display:none; background:#121620; border:1px solid #C88A4B; border-radius:10px; padding:10px; margin:8px 0;">
-        <a id="dTatThumbLink" href="#" target="_blank" rel="noopener" style="display:block; text-decoration:none;">
-          <img id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
-        </a>
-        <a id="dTatWatchBtn" href="#" target="_blank" rel="noopener" style="display:block; text-align:center; margin-top:8px; background:#D99B52; color:#0B0D13; font-weight:800; padding:9px 12px; border-radius:8px; text-decoration:none; font-size:0.9rem;">
-          ? WATCH TALK ABOUT TREK
-        </a>
-      </div>
-      <div class="field">
-        <label>Talk About Trek Video URL</label>
-        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
-      </div>
-      <div class="field">
-        <label>My Notes</label>
-        <textarea id="dNotes" rows="2" placeholder="Edition, condition, signed copy..."></textarea>
-      </div>
-      <div class="row" style="margin-top:10px;">
-        <button class="green" style="flex:1;" onclick="saveDetailStatus('Owned')">Mark Owned</button>
-        <button class="primary" style="flex:1;" onclick="saveDetailStatus('Wishlist')">Mark Wishlist</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Scanner & Add Modal -->
-  <div id="scanModal" class="modal">
-    <div class="sheet">
-      <div class="sheet-top">
-        <h2>Scan Barcode / Add Book</h2>
-        <button onclick="closeScanner()">Close</button>
-      </div>
-      <div id="reader"></div>
-      <div class="row" style="margin-bottom:10px;">
-        <input id="manualIsbn" placeholder="Enter or scan ISBN / UPC..." style="flex:1;">
-        <button class="blue" onclick="lookupIsbn()">Lookup</button>
-      </div>
-      <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div>
-      <div id="scanMsg" style="font-size:0.82rem;color:#8FB8DE;margin-bottom:8px;"></div>
-      <div class="field"><label>Title</label><input id="addTitle"></div>
-      <div class="field"><label>Author</label><input id="addCreator"></div>
-      <div class="row">
-        <div class="field" style="width:115px;"><label>Series</label><select id="addSeries" onchange="onAddSeriesChange()"></select></div>
-        <div class="field" style="flex:1;"><label>Sub-Series</label><select id="addSubSeries"></select></div>
-        <div class="field" style="width:68px;"><label>#</label><input id="addNum"></div>
-      </div>
-      <div class="row">
-        <div class="field" style="flex:1;"><label>Publisher</label><input id="addPublisher"></div>
-        <div class="field" style="width:110px;"><label>Pub Date</label><input id="addPubDate"></div>
-      </div>
-      <div class="field"><label>Cover URL</label><input id="addCoverUrl"></div>
-      <div class="field"><label>Synopsis</label><textarea id="addDesc" rows="2"></textarea></div>
-      <div class="row" style="margin-top:10px;">
-        <button class="green" style="flex:1;" onclick="submitNewBook('Owned')">+ Add to Owned</button>
-        <button class="primary" style="flex:1;" onclick="submitNewBook('Wishlist')">+ Add to Wishlist</button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    let currentView = 'all';
-    let allItems = [];
-    let renderedCount = 0;
-    let colMap = {};
-    let subSeriesMap = {};
-    let activeBook = null;
-    let adminPin = localStorage.getItem('collectrek_pin') || '';
-    let searchTimer = null;
-    let qrScanner = null;
-
-    function updatePinButton() {
-      const btn = document.getElementById('pinBtn');
-      btn.textContent = adminPin ? 'Unlocked' : 'Unlock Edit';
-      if (adminPin) btn.classList.add('green'); else btn.classList.remove('green');
-    }
-
-    function promptPin() {
-      const p = prompt('Enter Admin PIN to enable editing:', adminPin || '');
-      if (p !== null) {
-        adminPin = p.trim();
-        localStorage.setItem('collectrek_pin', adminPin);
-        updatePinButton();
-      }
-    }
-
-    function setView(view) {
-      currentView = view;
-      ['all', 'owned', 'wishlist'].forEach(v => document.getElementById('btn-' + v).classList.remove('active'));
-      document.getElementById('btn-' + view).classList.add('active');
-      loadItems();
-    }
-
-    function openPrintableList() {
-      const q = document.getElementById('searchInput').value;
-      const series = document.getElementById('seriesFilter').value;
-      const subSeries = document.getElementById('subSeriesFilter').value;
-      const author = document.getElementById('authorFilter').value;
-      const artist = document.getElementById('artistFilter').value;
-      const includeDesc = confirm('Include book synopses on the printable checklist? OK = Yes, Cancel = Compact List') ? 1 : 0;
-      const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
-      window.location.href = url;
-    }
-
-    function extractVideoUrl(item) {
-      if (!item) return '';
-      const direct = (colMap.video_url && item[colMap.video_url]) ? String(item[colMap.video_url]).trim() : '';
-      if (direct.startsWith('http')) return direct;
-      const notes = (colMap.notes && item[colMap.notes]) ? String(item[colMap.notes]) : '';
-      const m = notes.match(/https?:\\/\\/(?:www\\.)?(?:youtube\\.com\\/watch\\?v=|youtu\\.be\\/)[A-Za-z0-9_-]+/);
-      return m ? m[0] : '';
-    }
-
-    function extractYouTubeId(url) {
-      if (!url) return '';
-      const m = url.match(/(?:v=|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
-      return m ? m[1] : '';
-    }
-
-    function refreshDetailVideoCard() {
-      const card = document.getElementById('dTatMediaCard');
-      const url = (document.getElementById('dVideoUrl').value || '').trim();
-      const vid = extractYouTubeId(url);
-      if (url && url.startsWith('http')) {
-        document.getElementById('dTatThumbLink').href = url;
-        document.getElementById('dTatWatchBtn').href = url;
-        const img = document.getElementById('dTatThumbImg');
-        if (vid) {
-          img.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
-          img.style.display = 'block';
-        } else {
-          img.style.display = 'none';
-        }
-        card.style.display = 'block';
-      } else {
-        card.style.display = 'none';
-      }
-    }
-
-    function isItemOwned(statusVal) {
-      const s = (statusVal || '').toString().trim().toLowerCase();
-      return ['owned', 'yes', '1', 'true', 'have'].includes(s);
-    }
-
-    function debouncedLoad() {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(loadItems, 260);
-    }
-
-    function onSeriesChange() {
-      const ser = document.getElementById('seriesFilter').value;
-      const subSel = document.getElementById('subSeriesFilter');
-      subSel.innerHTML = '';
-      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
-      if (subs.length > 0) {
-        const allOpt = document.createElement('option');
-        allOpt.value = '';
-        allOpt.textContent = 'All Sub-Series';
-        subSel.appendChild(allOpt);
-        subs.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; subSel.appendChild(o); });
-        subSel.disabled = false;
-      } else {
-        const noneOpt = document.createElement('option');
-        noneOpt.value = '';
-        noneOpt.textContent = 'No Sub-Series';
-        subSel.appendChild(noneOpt);
-        subSel.disabled = true;
-      }
-      loadItems();
-    }
-
-    async function loadFilters() {
-      try {
-        const res = await fetch('/api/filters');
-        if (!res.ok) return;
-        const data = await res.json();
-        colMap = data.colMap || colMap;
-        subSeriesMap = data.subSeriesMap || {};
-        const sSel = document.getElementById('seriesFilter');
-        (data.series || []).forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
-        const aSel = document.getElementById('authorFilter');
-        (data.authors || []).forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; aSel.appendChild(o); });
-        const artSel = document.getElementById('artistFilter');
-        (data.artists || []).forEach(ar => { const o = document.createElement('option'); o.value = ar; o.textContent = ar; artSel.appendChild(o); });
-      } catch (e) {
-        console.warn('Filter warning:', e);
-      }
-    }
-
-    async function loadItems() {
-      const container = document.getElementById('results');
-      container.innerHTML = 'Loading catalog...';
-      try {
-        const q = document.getElementById('searchInput').value;
-        const series = document.getElementById('seriesFilter').value;
-        const subSeries = document.getElementById('subSeriesFilter').value;
-        const author = document.getElementById('authorFilter').value;
-        const artist = document.getElementById('artistFilter').value;
-        const res = await fetch(`/api/items?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
-        if (!res.ok) {
-          const txt = await res.text();
-          throw new Error(`HTTP ${res.status}: ${txt.slice(0, 180)}`);
-        }
-        const data = await res.json();
-        allItems = data.items || [];
-        colMap = data.colMap || colMap;
-        renderedCount = 0;
-        container.innerHTML = '';
-
-        const ownedCnt = allItems.filter(it => isItemOwned(it[colMap.status])).length;
-        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned in view: ${ownedCnt}`;
-        renderMore();
-      } catch (err) {
-        container.innerHTML = `<div style="background:#1e293b;border:1px solid #ef4444;color:#fca5a5;padding:12px;border-radius:10px;"><strong>Catalog Load Error:</strong> ${err.message}</div>`;
-      }
-    }
-
-    function renderMore() {
-      const container = document.getElementById('results');
-      const slice = allItems.slice(renderedCount, renderedCount + 80);
-      slice.forEach((item, offset) => {
-        const idx = renderedCount + offset;
-        const owned = isItemOwned(item[colMap.status]);
-        const tatUrl = extractVideoUrl(item);
-        const tatBadge = tatUrl ? ' <span style="background:rgba(217,155,82,0.2);color:#E8B372;border:1px solid #C88A4B;border-radius:6px;padding:1px 6px;font-size:0.72rem;font-weight:800;">? TALKED ABOUT</span>' : '';
-        const catId = (colMap.catalog_id && item[colMap.catalog_id]) ? `[${item[colMap.catalog_id]}] ` : '';
-        const title = item[colMap.title] || 'Untitled';
-        const author = item[colMap.creator] || '';
-        const series = item[colMap.series] || '';
-        const subVal = (colMap.sub_category && item[colMap.sub_category]) || (colMap.parent_set && item[colMap.parent_set]) || '';
-        const subCat = subVal ? ` (${subVal})` : '';
-        const num = item[colMap.series_num] ? ` #${item[colMap.series_num]}` : '';
-        const pub = (colMap.publisher && item[colMap.publisher]) ? ` • ${item[colMap.publisher]}` : '';
-        const pages = (colMap.page_count && item[colMap.page_count]) ? ` • ${item[colMap.page_count]}p` : '';
-        const cov = colMap.cover_url ? (item[colMap.cover_url] || '') : '';
-
-        const card = document.createElement('div');
-        card.className = 'card';
-        card.onclick = () => openDetail(idx);
-
-        if (cov) {
-          const img = document.createElement('img');
-          img.className = 'thumb';
-          img.loading = 'lazy';
-          img.src = cov;
-          img.onerror = () => { img.style.display = 'none'; };
-          card.appendChild(img);
-        }
-
-        const body = document.createElement('div');
-        body.className = 'card-body';
-        body.innerHTML = `<div class="card-title"><span style="color:#E2B475;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
-          `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
-        card.appendChild(body);
-
-        const badge = document.createElement('span');
-        badge.className = 'badge ' + (owned ? 'owned' : 'wish');
-        badge.textContent = owned ? 'Owned' : 'Wishlist';
-        card.appendChild(badge);
-
-        container.appendChild(card);
-      });
-      renderedCount += slice.length;
-      document.getElementById('loadMoreBtn').style.display = renderedCount < allItems.length ? 'inline-block' : 'none';
-    }
-
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-    }
-
-    function openDetail(idx) {
-      activeBook = allItems[idx];
-      if (!activeBook) return;
-      document.getElementById('dTitle').textContent = activeBook[colMap.title] || 'Book Details';
-      document.getElementById('dAuthor').textContent = activeBook[colMap.creator] || 'Unknown Author';
-      const cid = (colMap.catalog_id && activeBook[colMap.catalog_id]) ? `${activeBook[colMap.catalog_id]} • ` : '';
-      const ser = activeBook[colMap.series] || '';
-      const subVal = (colMap.sub_category && activeBook[colMap.sub_category]) || (colMap.parent_set && activeBook[colMap.parent_set]) || '';
-      const subCat = subVal ? ` (${subVal})` : '';
-      const num = activeBook[colMap.series_num] ? ` #${activeBook[colMap.series_num]}` : '';
-      document.getElementById('dSeries').textContent = cid + ser + subCat + num;
-
-      const metaParts = [];
-      if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
-      if (colMap.publisher && activeBook[colMap.publisher]) metaParts.push(`Publisher: ${activeBook[colMap.publisher]}`);
-      if (activeBook[colMap.pub_date]) metaParts.push(`Published: ${activeBook[colMap.pub_date]}`);
-      if (colMap.page_count && activeBook[colMap.page_count]) metaParts.push(`Pages: ${activeBook[colMap.page_count]}`);
-      if (activeBook[colMap.isbn]) metaParts.push(`ISBN: ${activeBook[colMap.isbn]}`);
-      document.getElementById('dMeta').innerHTML = metaParts.map(escapeHtml).join('<br>');
-
-      const cov = colMap.cover_url ? (activeBook[colMap.cover_url] || '') : '';
-      const img = document.getElementById('dCover');
-      if (cov) { img.src = cov; img.style.display = 'block'; } else { img.style.display = 'none'; }
-
-      document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
-      document.getElementById('dVideoUrl').value = extractVideoUrl(activeBook);
-      refreshDetailVideoCard();
-      const synWrap = document.getElementById('dSynopsisWrap');
-      synWrap.style.display = 'none';
-      document.getElementById('detailModal').classList.add('open');
-
-      const itemId = activeBook[colMap.id] || activeBook._rowid;
-      if (itemId && colMap.description) {
-        fetch(`/api/item/${encodeURIComponent(itemId)}`)
-          .then(r => r.ok ? r.json() : null)
-          .then(d => {
-            if (!d || !d.item || !activeBook) return;
-            const fetchedVid = extractVideoUrl(d.item);
-            if (fetchedVid && !document.getElementById('dVideoUrl').value) { document.getElementById('dVideoUrl').value = fetchedVid; refreshDetailVideoCard(); }
-            const fullSyn = (d.item[colMap.description] || '').trim();
-            if (fullSyn) {
-              document.getElementById('dSynopsis').textContent = fullSyn;
-              synWrap.style.display = 'block';
-            }
-          })
-          .catch(() => {});
-      }
-    }
-
-    function closeModal(id) {
-      document.getElementById(id).classList.remove('open');
-    }
-
-    async function saveDetailStatus(newStatus) {
-      if (!activeBook) return;
-      if (!adminPin) { promptPin(); if (!adminPin) return; }
-      const itemId = activeBook[colMap.id] || activeBook._rowid;
-      const notes = document.getElementById('dNotes').value;
-      const video_url = document.getElementById('dVideoUrl').value.trim();
-      const res = await fetch(`/api/item/${encodeURIComponent(itemId)}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url })
-      });
-      if (!res.ok) {
-        alert('Save failed — check your Admin PIN.');
-        return;
-      }
-      closeModal('detailModal');
-      loadItems();
-    }
-
-
-    const DEFAULT_SERIES_LIST = [
-      'TOS', 'TNG', 'DS9', 'VOY', 'ENT', 'DIS', 'PIC', 'SNW',
-      'LD', 'PRO', 'KEL', 'TAS', 'NF', 'SCE', 'MUL', 'REF', 'BIO', 'Scanned / Added'
-    ];
-
-    function populateAddSeriesDropdown(selectedSeries = 'REF', selectedSub = '') {
-      const sSel = document.getElementById('addSeries');
-      const existingOpts = Array.from(document.getElementById('seriesFilter').options)
-        .map(o => o.value).filter(Boolean);
-      const merged = Array.from(new Set([...DEFAULT_SERIES_LIST, ...existingOpts]));
-      sSel.innerHTML = '';
-      merged.forEach(code => {
-        const opt = document.createElement('option');
-        opt.value = code;
-        opt.textContent = code;
-        sSel.appendChild(opt);
-      });
-      if (selectedSeries && merged.includes(selectedSeries)) {
-        sSel.value = selectedSeries;
-      }
-      onAddSeriesChange(selectedSub);
-    }
-
-    function onAddSeriesChange(preselectSub = '') {
-      const ser = document.getElementById('addSeries').value;
-      const subSel = document.getElementById('addSubSeries');
-      subSel.innerHTML = '';
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = '(None / General)';
-      subSel.appendChild(noneOpt);
-
-      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
-      subs.forEach(sub => {
-        const opt = document.createElement('option');
-        opt.value = sub;
-        opt.textContent = sub;
-        subSel.appendChild(opt);
-      });
-      if (preselectSub) {
-        subSel.value = preselectSub;
-      }
-    }
-
-    function cleanBookTitleJS(raw) {
-      if (!raw) return '';
-      const minor = new Set(['a','an','the','and','but','or','for','nor','on','at','to','from','by','of','in','with','as']);
-      const forceUp = new Set(['TOS','TNG','DS9','VOY','ENT','DIS','PIC','SNW','LD','PRO','SFA','USS','IKS','NCC','NX','IDW','DK','RPG','TV','II','III','IV','V','VI','VII','VIII','IX','X']);
-      const words = raw.replace(/\s+/g, ' ').trim().split(' ');
-      let afterBreak = true;
-      return words.map((w, idx) => {
-        const isLast = idx === words.length - 1;
-        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?…]*)$/);
-        if (!m || !m[2]) return w;
-        const [, lead, core, trail] = m;
-        const up = core.toUpperCase();
-        const low = core.toLowerCase();
-        let fixed = core;
-        if (forceUp.has(up)) fixed = up;
-        else if (low === 'trek') fixed = 'Trek';
-        else if (low === 'wreck') fixed = 'Wreck';
-        else if (low === 'spock') fixed = 'Spock';
-        else if (low === 'starfleet') fixed = 'Starfleet';
-        else if (!afterBreak && !isLast && minor.has(low)) fixed = low;
-        else fixed = core[0].toUpperCase() + core.slice(1).toLowerCase();
-        const out = lead + fixed + trail;
-        afterBreak = /[:/–—-]$/.test(out);
-        return out;
-      }).join(' ');
-    }
-
-    function openAddModal() {
-      document.getElementById('scanMsg').textContent = '';
-      const alertBox = document.getElementById('dupAlert');
-      alertBox.style.display = 'none';
-      alertBox.innerHTML = '';
-      populateAddSeriesDropdown('REF', '');
-      document.getElementById('scanModal').classList.add('open');
-    }
-
-    function openExistingMatch(itemObj) {
-      closeScanner();
-      const targetId = itemObj[colMap.id] || itemObj._rowid;
-      let idx = allItems.findIndex(it => (it[colMap.id] || it._rowid) == targetId);
-      if (idx < 0) {
-        allItems.unshift(itemObj);
-        idx = 0;
-      }
-      openDetail(idx);
-    }
-
-    function showDuplicateAlert(matches, matchedBy) {
-      const m = matches[0];
-      const owned = isItemOwned(m[colMap.status]);
-      const alertBox = document.getElementById('dupAlert');
-      alertBox.style.display = 'block';
-      alertBox.style.background = owned ? 'rgba(127,163,207,0.18)' : 'rgba(217,155,82,0.18)';
-      alertBox.style.border = owned ? '2px solid #7FA3CF' : '2px solid #D99B52';
-      alertBox.style.color = '#f8fafc';
-      const label = owned ? 'ALREADY OWNED IN YOUR COLLECTION' : 'ALREADY IN YOUR CATALOG (WISHLIST)';
-      const badgeColor = owned ? '#9FBCE0' : '#E2B475';
-      const title = escapeHtml(m[colMap.title] || 'Untitled');
-      const author = escapeHtml(m[colMap.creator] || '');
-      const series = escapeHtml(m[colMap.series] || '');
-      const reason = matchedBy === 'isbn' ? 'Matched by ISBN' : 'Possible title match in catalog';
-      alertBox.innerHTML =
-        `<div style="font-weight:800;color:${badgeColor};margin-bottom:4px;">${label}</div>` +
-        `<div><strong>${title}${tatBadge}</strong>${author ? ' — ' + author : ''}</div>` +
-        `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} • ${reason}</div>` +
-        `<button type="button" class="${owned ? 'green' : 'primary'}" style="width:100%;" id="openMatchBtn">View / Edit Existing Record (Avoid Duplicate)</button>`;
-      document.getElementById('openMatchBtn').onclick = () => openExistingMatch(m);
-    }
-
-    function openScanner() {
-      openAddModal();
-      if (typeof Html5Qrcode === 'undefined') {
-        document.getElementById('scanMsg').textContent = 'Camera library still loading — enter ISBN manually or retry in a second.';
-        return;
-      }
-      try {
-        const eanFormats = typeof Html5QrcodeSupportedFormats !== 'undefined'
-          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]
-          : undefined;
-        qrScanner = new Html5Qrcode('reader', eanFormats ? { formatsToSupport: eanFormats } : undefined);
-        qrScanner.start(
-          { facingMode: 'environment' },
-          { fps: 12, qrbox: { width: 260, height: 120 } },
-          (decodedText) => {
-            const digits = decodedText.replace(/[^0-9]/g, '');
-            if (digits.length === 12 || (digits.length === 13 && !digits.startsWith('978') && !digits.startsWith('979'))) {
-              document.getElementById('scanMsg').textContent = `Ignored retail UPC (${digits}) — scan the 978 ISBN barcode (usually inside the front cover).`;
-              return;
-            }
-            document.getElementById('manualIsbn').value = digits;
-            closeScannerCameraOnly();
-            lookupIsbn();
-          },
-          () => {}
-        ).catch(err => {
-          document.getElementById('scanMsg').textContent = 'Camera unavailable: ' + err;
-        });
-      } catch (e) {
-        document.getElementById('scanMsg').textContent = 'Scanner init notice: ' + e.message;
-      }
-    }
-
-    function closeScannerCameraOnly() {
-      if (qrScanner) {
-        qrScanner.stop().then(() => qrScanner.clear()).catch(() => {});
-        qrScanner = null;
-      }
-    }
-
-    function closeScanner() {
-      closeScannerCameraOnly();
-      closeModal('scanModal');
-    }
-
-    async function lookupIsbn() {
-      const raw = document.getElementById('manualIsbn').value.replace(/[^0-9Xx]/g, '').toUpperCase();
-      if (!raw) return;
-      const alertBox = document.getElementById('dupAlert');
-      alertBox.style.display = 'none';
-      document.getElementById('scanMsg').textContent = 'Checking your full Turso catalog (ISBN-10 & ISBN-13)...';
-
-      try {
-        const dupRes = await fetch(`/api/check_duplicate?isbn=${encodeURIComponent(raw)}`);
-        if (dupRes.ok) {
-          const dupData = await dupRes.json();
-          if (dupData.matches && dupData.matches.length > 0 && dupData.matchedBy === 'isbn') {
-            document.getElementById('scanMsg').textContent = '';
-            showDuplicateAlert(dupData.matches, 'isbn');
-            return;
-          }
-        }
-      } catch (e) {
-        console.warn('Duplicate check warning:', e);
-      }
-
-      document.getElementById('scanMsg').textContent = 'Not matched by ISBN — checking Google Books & Open Library...';
-      try {
-        const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
-        const d = await res.json();
-        if (d.title) document.getElementById('addTitle').value = cleanBookTitleJS(d.title);
-        if (d.creator) document.getElementById('addCreator').value = d.creator;
-        if (d.publisher) document.getElementById('addPublisher').value = d.publisher;
-        if (d.pub_date) document.getElementById('addPubDate').value = d.pub_date;
-        if (d.cover_url) document.getElementById('addCoverUrl').value = d.cover_url;
-        if (d.description) document.getElementById('addDesc').value = d.description;
-        document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online — enter details below.';
-
-        if (d.title) {
-          const titleCheck = await fetch(`/api/check_duplicate?title=${encodeURIComponent(d.title)}`);
-          if (titleCheck.ok) {
-            const tData = await titleCheck.json();
-            if (tData.matches && tData.matches.length > 0) {
-              showDuplicateAlert(tData.matches, 'title');
-            }
-          }
-        }
-      } catch (e) {
-        document.getElementById('scanMsg').textContent = 'Lookup error: ' + e.message;
-      }
-    }
-
-    async function submitNewBook(status) {
-      if (!adminPin) { promptPin(); if (!adminPin) return; }
-      const title = document.getElementById('addTitle').value.trim();
-      if (!title) { alert('Title is required.'); return; }
-      const res = await fetch('/api/items', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pin: adminPin,
-          title,
-          creator: document.getElementById('addCreator').value.trim(),
-          series_era: document.getElementById('addSeries').value.trim() || 'Scanned / Added',
-          sub_category: document.getElementById('addSubSeries').value.trim(),
-          series_num: document.getElementById('addNum').value.trim(),
-          publisher: document.getElementById('addPublisher').value.trim(),
-          pub_date: document.getElementById('addPubDate').value.trim(),
-          isbn: document.getElementById('manualIsbn').value.trim(),
-          cover_url: document.getElementById('addCoverUrl').value.trim(),
-          description: document.getElementById('addDesc').value.trim(),
-          status
-        })
-      });
-      if (!res.ok) {
-        alert('Could not add book — verify Admin PIN.');
-        return;
-      }
-      closeScanner();
-      loadItems();
-    }
-
-    updatePinButton();
-    loadFilters();
-    loadItems();
-  </script>
-  <script src="/static/lcars_web.js?v=4"></script>
-<script>
-async function quickSuggest(kw) {
-  const inp = document.getElementById('searchInput');
-  const box = document.getElementById('suggestBox');
-  if (inp) {
-    inp.value = kw;
-    if (typeof debouncedLoad === 'function') debouncedLoad();
-  }
-  if (!box) return;
-  box.style.display = 'block';
-  box.textContent = 'Searching suggestions for "' + kw + '"...';
-  try {
-    const res = await fetch('/api/suggest?q=' + encodeURIComponent(kw));
-    const data = await res.json();
-    if (!data.results || !data.results.length) {
-      box.innerHTML = 'No keyword matches for "' + kw + '".';
-      return;
-    }
-    box.innerHTML = '<div style="margin-bottom:4px;color:#9ab;">' + data.count + ' suggestion' + (data.count === 1 ? '' : 's') + ' (incl. descriptions &amp; notes)</div>' +
-      data.results.slice(0, 8).map(r =>
-        '<div style="padding:3px 0;border-top:1px solid #222b3a;display:flex;justify-content:space-between;gap:8px;">' +
-          '<span><strong>' + (r.title || 'Untitled') + '</strong> <small style="color:#89a;">' + (r.creator || '') + '</small></span>' +
-          '<span style="color:#9ab;white-space:nowrap;">' + (r.status || '') + '</span>' +
-        '</div>'
-      ).join('');
-  } catch (e) {
-    box.textContent = 'Suggestion search failed.';
-  }
-}
-</script>
-
-<script>
-async function toggleRead(id, kind, checkboxEl) {
-  const isRead = checkboxEl.checked;
-  checkboxEl.disabled = true;
-  try {
-    const res = await fetch('/api/toggle_read', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: id, kind: kind || 'Book', read: isRead })
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      checkboxEl.checked = !isRead;
-      alert('Could not save Read status: ' + (data.error || 'Unknown error'));
-    }
-  } catch (err) {
-    checkboxEl.checked = !isRead;
-    alert('Network error saving Read status.');
-  } finally {
-    checkboxEl.disabled = false;
-  }
-}
-
-function renderReadCheckbox(id, kind, isRead) {
-  const safeKind = (kind || 'Book').replace(/'/g, "\\'");
-  const checked = isRead ? 'checked' : '';
-  return `<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:13px;" onclick="event.stopPropagation();">
-    <input type="checkbox" ${checked} onchange="toggleRead(${id}, '${safeKind}', this)" style="width:18px;height:18px;cursor:pointer;" />
-    <span>Read</span>
-  </label>`;
-}
-</script>
-
-
-<script>
-function formatSuggestBadge(r) {
-  if (r && r.kind === 'Short Story') {
-    const src = r.source_book ? ` ? ${r.source_book}` : '';
-    return `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:#2b3a55;color:#ffd27d;">Story${src}</span>`;
-  }
-  return '';
-}
-</script>
-
-</body>
-</html>"""
-
-
-@app.get("/api/author_search")
-async def api_author_search(q: str = ""):
-    """Return both catalog_items (books) and short_stories matching an author query."""
-    term = (q or "").strip()
-    if not term:
-        return {"query": term, "results": []}
-    pattern = f"%{term}%"
-    sql = """
-    SELECT
-        ci.id AS id,
-        ci.title AS title,
-        ci.creator AS author,
-        ci.series_era AS series,
-        CASE
-            WHEN MAX(CASE WHEN uc.consumed IN (1, '1', 'Read', 'Yes', 'true', 'True') THEN 1 ELSE 0 END) = 1 THEN 'Read'
-            ELSE 'Unread'
-        END AS read_status,
-        'Book' AS kind,
-        NULL AS source_book
-    FROM catalog_items ci
-    LEFT JOIN user_copies uc ON uc.catalog_item_id = ci.id
-    WHERE ci.creator LIKE ?
-    GROUP BY ci.id
-
-    UNION ALL
-
-    SELECT
-        id,
-        title,
-        author,
-        series,
-        read_status,
-        'Short Story' AS kind,
-        source_book
-    FROM short_stories
-    WHERE author LIKE ?
-
-    ORDER BY kind ASC, title ASC
-    LIMIT 100;
-    """
-    rows = turso_exec(sql, [pattern, pattern])
-    return {"query": term, "results": rows}
-
-
-@app.post("/api/toggle_read")
-async def api_toggle_read(payload: dict):
-    """Toggle Read/Unread status for either a Book (user_copies.consumed) or a Short Story (short_stories.read_status)."""
-    item_id = payload.get("id")
-    kind = (payload.get("kind") or "Book").strip()
-    is_read = bool(payload.get("read", False))
-
-    if item_id is None:
-        return {"ok": False, "error": "Missing id"}
-
-    if kind == "Short Story":
-        new_status = "Read" if is_read else "Unread"
-        turso_exec(
-            "UPDATE short_stories SET read_status = ? WHERE id = ?;",
-            [new_status, int(item_id)],
-        )
-        return {"ok": True, "id": item_id, "kind": kind, "read": is_read, "status": new_status}
-
-    # Default: Book (catalog_items -> user_copies.consumed)
-    val = 1 if is_read else 0
-    existing = turso_exec(
-        "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
-        [int(item_id)],
-    )
-    if existing:
-        turso_exec(
-            "UPDATE user_copies SET consumed = ? WHERE catalog_item_id = ?;",
-            [val, int(item_id)],
-        )
-    else:
-        turso_exec(
-            "INSERT INTO user_copies (catalog_item_id, status, consumed) VALUES (?, 'Wishlisted', ?);",
-            [int(item_id), val],
-        )
-    return {"ok": True, "id": item_id, "kind": "Book", "read": is_read, "status": "Read" if is_read else "Unread"}
-
+import os
+import re
+import html
+import urllib.parse
+import requests
+from datetime import datetime
+from typing import Optional
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from dotenv import load_dotenv
+
+load_dotenv()
+
+TURSO_URL = (os.getenv("TURSO_URL") or "").strip().replace("libsql://", "https://")
+TURSO_TOKEN = (os.getenv("TURSO_TOKEN") or "").strip()
+ADMIN_PIN = (os.getenv("ADMIN_PIN") or "1701").strip()
+
+app = FastAPI(title="CollecTrek Web")
+if os.path.isdir("static"):
+    app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+def _turso_arg(val):
+    if val is None:
+        return {"type": "null"}
+    if isinstance(val, bool):
+        return {"type": "integer", "value": "1" if val else "0"}
+    if isinstance(val, int):
+        return {"type": "integer", "value": str(val)}
+    if isinstance(val, float):
+        return {"type": "float", "value": val}
+    return {"type": "text", "value": str(val)}
+
+
+def turso_exec(sql: str, params: list = None) -> list:
+    if not TURSO_URL or not TURSO_TOKEN:
+        raise RuntimeError("Missing TURSO_URL or TURSO_TOKEN in environment")
+    stmt = {"sql": sql}
+    if params:
+        stmt["args"] = [_turso_arg(p) for p in params]
+    payload = {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
+    resp = requests.post(
+        f"{TURSO_URL}/v2/pipeline",
+        headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+        json=payload,
+        timeout=20,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    res0 = data["results"][0]
+    if res0.get("type") == "error":
+        raise RuntimeError(res0.get("error", {}).get("message", "Turso SQL error"))
+    exec_res = res0["response"]["result"]
+    cols = [c["name"] for c in exec_res.get("cols", [])]
+    rows = []
+    for raw_row in exec_res.get("rows", []):
+        row_dict = {}
+        for idx, cell in enumerate(raw_row):
+            val = cell.get("value") if cell.get("type") != "null" else None
+            if cell.get("type") == "integer" and val is not None:
+                try:
+                    val = int(val)
+                except ValueError:
+                    pass
+            row_dict[cols[idx]] = val
+        rows.append(row_dict)
+    return rows
+
+
+def detect_columns():
+    try:
+        info = turso_exec("PRAGMA table_info(catalog_items);")
+        all_cols = [r["name"] for r in info]
+    except Exception:
+        all_cols = [
+            "id", "catalog_id", "title", "creator", "series_era", "sub_category",
+            "parent_set", "series_num", "pub_date", "isbn", "publisher",
+            "cover_artist", "page_count", "cover_url", "description", "status", "notes", "video_url"
+        ]
+    lower_map = {c.lower(): c for c in all_cols}
+    return {
+        "all": all_cols,
+        "id": lower_map.get("id", "rowid"),
+        "catalog_id": lower_map.get("catalog_id", ""),
+        "title": lower_map.get("title", "title"),
+        "creator": lower_map.get("creator", "creator"),
+        "series": lower_map.get("series_era", "series_era"),
+        "sub_category": lower_map.get("sub_category", lower_map.get("parent_set", "")),
+        "parent_set": lower_map.get("parent_set", ""),
+        "series_num": lower_map.get("series_num", "series_num"),
+        "pub_date": lower_map.get("pub_date", "pub_date"),
+        "isbn": lower_map.get("isbn", "isbn"),
+        "publisher": lower_map.get("publisher", ""),
+        "cover_artist": lower_map.get("cover_artist", ""),
+        "page_count": lower_map.get("page_count", ""),
+        "cover_url": lower_map.get("cover_url", ""),
+        "description": lower_map.get("description", ""),
+        "status": lower_map.get("status", "status"),
+        "notes": lower_map.get("notes", "notes"),
+        "video_url": lower_map.get("video_url", ""),
+    }
+
+
+COLS = detect_columns()
+
+
+def _sub_expr() -> str:
+    if COLS.get("sub_category") and COLS.get("parent_set") and COLS["sub_category"] != COLS["parent_set"]:
+        return f'COALESCE(NULLIF(TRIM("{COLS["sub_category"]}"), \'\'), NULLIF(TRIM("{COLS["parent_set"]}"), \'\'), \'\')'
+    if COLS.get("sub_category"):
+        return f'TRIM(COALESCE("{COLS["sub_category"]}", \'\'))'
+    return "''"
+
+
+def query_filtered_items(
+    q: str = "",
+    view: str = "all",
+    series: str = "",
+    sub_series: str = "",
+    author: str = "",
+    artist: str = "",
+    include_desc: bool = False,
+):
+    if include_desc:
+        select_expr = "rowid AS _rowid, *" if COLS["id"] == "rowid" else "*"
+    else:
+        lite_cols = [c for c in COLS["all"] if c.lower() != "description"]
+        quoted = ", ".join(f'"{c}"' for c in lite_cols)
+        select_expr = f"rowid AS _rowid, {quoted}" if COLS["id"] == "rowid" else quoted
+
+    where = []
+    params = []
+
+    st_col = f'LOWER(TRIM(COALESCE("{COLS["status"]}", \'\')))'
+    if view == "owned":
+        where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
+    elif view == "reviewed":
+        if COLS.get("video_url"):
+            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
+        else:
+            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
+    elif view == "wishlist":
+        where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
+
+    if series and series.strip() == "Read and Talked About":
+        if COLS.get("video_url"):
+            where.append(f'(TRIM(COALESCE("{COLS["video_url"]}", \'\')) != \'\' OR LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\')')
+        else:
+            where.append(f'LOWER(COALESCE("{COLS["notes"]}", \'\')) LIKE \'%talk about trek: http%\'')
+    elif series:
+        where.append(f'TRIM(COALESCE("{COLS["series"]}", \'\')) = ?')
+        params.append(series)
+    if sub_series and COLS.get("sub_category"):
+        where.append(f'{_sub_expr()} = ?')
+        params.append(sub_series)
+    if author:
+        where.append(f'TRIM(COALESCE("{COLS["creator"]}", \'\')) = ?')
+        params.append(author)
+    if artist and COLS["cover_artist"]:
+        where.append(f'TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) = ?')
+        params.append(artist)
+
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        search_fields = [COLS["title"], COLS["creator"], COLS["series"], COLS["isbn"], COLS["notes"]]
+        for opt in ("catalog_id", "sub_category", "publisher", "cover_artist", "description"):
+            if COLS.get(opt):
+                search_fields.append(COLS[opt])
+        or_parts = [f'LOWER(COALESCE("{col}", \'\')) LIKE ?' for col in search_fields]
+        where.append(f"({' OR '.join(or_parts)})")
+        params.extend([like] * len(or_parts))
+
+    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    order_prefix = f'COALESCE("{COLS["catalog_id"]}", \'\'), ' if COLS.get("catalog_id") else ""
+    sql = (
+        f'SELECT {select_expr} FROM catalog_items {where_sql} '
+        f'ORDER BY {order_prefix}COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
+    )
+    return turso_exec(sql, params)
+
+
+
+MINOR_WORDS = {
+    "a", "an", "the", "and", "but", "or", "for", "nor",
+    "on", "at", "to", "from", "by", "of", "in", "with", "as", "per", "via"
+}
+FORCE_UPPER = {
+    "TOS", "TNG", "DS9", "VOY", "ENT", "DIS", "PIC", "SNW", "LD", "PRO", "SFA",
+    "USS", "IKS", "I.K.S.", "NCC", "NX", "IDW", "DK", "RPG", "TV", "USA", "UK",
+    "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "Q"
+}
+SPECIAL_EXACT = {
+    "spock": "Spock", "trek": "Trek", "wreck": "Wreck", "starfleet": "Starfleet",
+    "klingon": "Klingon", "romulan": "Romulan", "vulcan": "Vulcan", "ferengi": "Ferengi",
+    "cardassian": "Cardassian", "bajoran": "Bajoran", "enterprise": "Enterprise",
+    "voyager": "Voyager", "defiant": "Defiant", "discovery": "Discovery",
+    "picard": "Picard", "janeway": "Janeway", "sisko": "Sisko", "kirk": "Kirk",
+    "data": "Data", "worf": "Worf", "q'onos": "Qo'noS", "qo'nos": "Qo'noS"
+}
+
+
+def smart_title_case(title: str) -> str:
+    if not title:
+        return ""
+    cleaned = re.sub(r"\s+", " ", title.replace("â€”", "—").replace("â€“", "–").strip())
+    words = cleaned.split(" ")
+    out = []
+    after_break = True
+    for idx, w in enumerate(words):
+        is_last = idx == len(words) - 1
+        m = re.match(r'^([("\'\[¿¡]*)(.*?)([)"\'\].,:;!?…]*)$', w)
+        if not m or not m.group(2):
+            out.append(w)
+            after_break = bool(re.search(r"[:/–—-]$", w))
+            continue
+        lead, core, trail = m.groups()
+        up, low = core.upper(), core.lower()
+        if up in FORCE_UPPER:
+            fixed = up
+        elif low in SPECIAL_EXACT:
+            fixed = SPECIAL_EXACT[low]
+        elif re.match(r"^(Mc|Mac)[A-Z]", core) or re.match(r"^(De|La|Le|Van|Von|O')[A-Z]", core):
+            fixed = core
+        elif not (after_break or is_last) and low in MINOR_WORDS:
+            fixed = low
+        elif low.startswith("o'") and len(low) > 2:
+            fixed = "O'" + low[2].upper() + low[3:]
+        else:
+            fixed = core[0].upper() + core[1:].lower()
+        tok = f"{lead}{fixed}{trail}"
+        out.append(tok)
+        after_break = bool(re.search(r"[:/–—-]$", tok))
+    return " ".join(out)
+
+
+def normalize_person_name(raw: str) -> str:
+    text = re.sub(r"\s+", " ", (raw or "").strip())
+    text = re.sub(r"(?:,\s*|\s+\()(?:ed\.?|eds\.?|editor|editors|undifferentiated)\)?\s*$", "", text, flags=re.I)
+    if not text:
+        return ""
+    parts = re.split(r"\s*;\s*|\s+and\s+|\s*&\s*", text)
+    people = []
+    for p in parts:
+        p = p.strip(" ,")
+        if not p:
+            continue
+        if "," in p:
+            last_p, first_p = [x.strip() for x in p.split(",", 1)]
+            if first_p and last_p and " " not in last_p:
+                p = f"{first_p} {last_p}"
+        words = []
+        for tok in p.split(" "):
+            low = tok.lower()
+            if re.match(r"^([a-z]\.)+$", low):
+                words.append(low.upper())
+            elif low.startswith("mc") and len(low) > 2:
+                words.append("Mc" + low[2].upper() + low[3:])
+            elif low == "decandido":
+                words.append("DeCandido")
+            elif low in ("van", "von", "de", "del", "di", "da", "le", "la"):
+                words.append(low.capitalize())
+            else:
+                words.append(tok[0].upper() + tok[1:] if tok else tok)
+        formatted = " ".join(words)
+        if formatted and formatted not in people:
+            people.append(formatted)
+    if len(people) <= 1:
+        return people[0] if people else ""
+    if len(people) == 2:
+        return f"{people[0]} and {people[1]}"
+    return ", ".join(people[:-1]) + f", and {people[-1]}"
+
+
+class StatusUpdate(BaseModel):
+    pin: str
+    status: str
+    notes: Optional[str] = None
+    video_url: Optional[str] = None
+
+
+class NewBookPayload(BaseModel):
+    pin: str
+    title: str
+    creator: str = ""
+    series_era: str = "Scanned / Added"
+    sub_category: str = ""
+    series_num: str = ""
+    pub_date: str = ""
+    isbn: str = ""
+    publisher: str = ""
+    cover_artist: str = ""
+    page_count: Optional[int] = None
+    cover_url: str = ""
+    description: str = ""
+    status: str = "Owned"
+    notes: str = ""
+    video_url: str = ""
+
+
+@app.get("/api/filters")
+def get_filters():
+    series_rows = turso_exec(
+        f'SELECT DISTINCT TRIM("{COLS["series"]}") AS v FROM catalog_items '
+        f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' ORDER BY v ASC;'
+    )
+    author_rows = turso_exec(
+        f'SELECT DISTINCT TRIM("{COLS["creator"]}") AS v FROM catalog_items '
+        f'WHERE TRIM(COALESCE("{COLS["creator"]}", \'\')) != \'\' ORDER BY v ASC;'
+    )
+    artists = []
+    if COLS["cover_artist"]:
+        artist_rows = turso_exec(
+            f'SELECT DISTINCT TRIM("{COLS["cover_artist"]}") AS v FROM catalog_items '
+            f'WHERE TRIM(COALESCE("{COLS["cover_artist"]}", \'\')) != \'\' ORDER BY v ASC;'
+        )
+        artists = [r["v"] for r in artist_rows if r.get("v")]
+
+    sub_map = {}
+    if COLS.get("sub_category"):
+        sub_rows = turso_exec(
+            f'SELECT DISTINCT TRIM("{COLS["series"]}") AS s, {_sub_expr()} AS sub FROM catalog_items '
+            f'WHERE TRIM(COALESCE("{COLS["series"]}", \'\')) != \'\' AND {_sub_expr()} != \'\' ORDER BY s ASC, sub ASC;'
+        )
+        for sr in sub_rows:
+            if sr.get("s") and sr.get("sub"):
+                sub_map.setdefault(sr["s"], []).append(sr["sub"])
+
+    return {
+        "series": [r["v"] for r in series_rows if r.get("v")],
+        "subSeriesMap": sub_map,
+        "authors": [r["v"] for r in author_rows if r.get("v")],
+        "artists": artists,
+        "colMap": COLS,
+    }
+
+
+@app.get("/api/suggest")
+def suggest_items(q: str = ""):
+    """Inline keyword suggestion search across title, creator, series, description, and notes."""
+    term_raw = (q or "").strip()
+    if len(term_raw) < 2:
+        return {"query": term_raw, "count": 0, "results": []}
+    term = f"%{term_raw}%"
+    where_parts = [
+        f'COALESCE("{COLS["title"]}", "") LIKE ?',
+        f'COALESCE("{COLS["creator"]}", "") LIKE ?',
+        f'COALESCE("{COLS["series"]}", "") LIKE ?',
+        f'COALESCE("{COLS["notes"]}", "") LIKE ?',
+    ]
+    params = [term, term, term, term]
+    if COLS.get("description"):
+        where_parts.append(f'COALESCE("{COLS["description"]}", "") LIKE ?')
+        params.append(term)
+    where_sql = " OR ".join(where_parts)
+    desc_sel = f'"{COLS["description"]}" AS description' if COLS.get("description") else "'' AS description"
+    sql = f"""
+        SELECT
+            rowid AS _rowid,
+            "{COLS["id"]}" AS id,
+            "{COLS["title"]}" AS title,
+            "{COLS["creator"]}" AS creator,
+            "{COLS["series"]}" AS series,
+            "{COLS["status"]}" AS status,
+            {desc_sel}
+        FROM catalog_items
+        WHERE {where_sql}
+        ORDER BY
+            CASE
+                WHEN COALESCE("{COLS["title"]}", "") LIKE ? THEN 1
+                WHEN COALESCE("{COLS["series"]}", "") LIKE ? THEN 2
+                WHEN COALESCE("{COLS["creator"]}", "") LIKE ? THEN 3
+                ELSE 4
+            END,
+            "{COLS["title"]}" ASC
+        LIMIT 25;
+    """
+    params.extend([term, term, term])
+    rows = turso_exec(sql, params)
+    for r in rows:
+        r.setdefault("kind", "Book")
+        r.setdefault("source_book", None)
+
+    try:
+        ss_sql = """
+            SELECT
+                id,
+                title,
+                author AS creator,
+                series,
+                read_status AS status,
+                source_book,
+                'Short Story' AS kind,
+                '' AS description
+            FROM short_stories
+            WHERE COALESCE(title, '') LIKE ?
+               OR COALESCE(author, '') LIKE ?
+               OR COALESCE(source_book, '') LIKE ?
+            ORDER BY
+                CASE WHEN COALESCE(title, '') LIKE ? THEN 1 ELSE 2 END,
+                title ASC
+            LIMIT 15;
+        """
+        ss_rows = turso_exec(ss_sql, [term, term, term, term])
+        rows.extend(ss_rows)
+    except Exception:
+        pass
+
+    return {"query": term_raw, "count": len(rows), "results": rows}
+
+
+@app.get("/api/items")
+def get_items(q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = ""):
+    rows = query_filtered_items(
+        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=False
+    )
+    return {"items": rows, "colMap": COLS}
+
+
+@app.get("/api/item/{item_id}")
+def get_single_item(item_id: str):
+    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
+    rows = turso_exec(f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {where_col} = ? LIMIT 1;", [item_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"item": rows[0]}
+
+
+@app.post("/api/item/{item_id}/status")
+def update_item_status(item_id: str, body: StatusUpdate):
+    if body.pin.strip() != ADMIN_PIN:
+        raise HTTPException(status_code=403, detail="Invalid PIN")
+    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
+    sets = [f'"{COLS["status"]}" = ?']
+    params = [body.status]
+    if body.notes is not None:
+        sets.append(f'"{COLS["notes"]}" = ?')
+        params.append(body.notes)
+    if body.video_url is not None and COLS.get("video_url"):
+        sets.append(f'"{COLS["video_url"]}" = ?')
+        params.append(body.video_url.strip())
+    params.append(item_id)
+    turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
+    return {"ok": True}
+
+
+@app.post("/api/items")
+def create_item(body: NewBookPayload):
+    if body.pin.strip() != ADMIN_PIN:
+        raise HTTPException(status_code=403, detail="Invalid PIN")
+    col_values = {
+        COLS["title"]: smart_title_case(body.title.strip()),
+        COLS["creator"]: normalize_person_name(body.creator.strip()),
+        COLS["series"]: body.series_era.strip() or "Scanned / Added",
+        COLS["series_num"]: body.series_num.strip(),
+        COLS["pub_date"]: body.pub_date.strip(),
+        COLS["isbn"]: re.sub(r"[^0-9Xx]", "", body.isbn or ""),
+        COLS["status"]: body.status.strip() or "Owned",
+        COLS["notes"]: body.notes.strip(),
+    }
+    if COLS.get("sub_category") and body.sub_category.strip():
+        col_values[COLS["sub_category"]] = body.sub_category.strip()
+    if COLS.get("parent_set") and body.sub_category.strip():
+        col_values[COLS["parent_set"]] = body.sub_category.strip()
+    if COLS["publisher"]:
+        col_values[COLS["publisher"]] = body.publisher.strip()
+    if COLS["cover_artist"]:
+        col_values[COLS["cover_artist"]] = body.cover_artist.strip()
+    if COLS["page_count"] and body.page_count is not None:
+        col_values[COLS["page_count"]] = body.page_count
+    if COLS["cover_url"]:
+        col_values[COLS["cover_url"]] = body.cover_url.strip()
+    if COLS["description"]:
+        col_values[COLS["description"]] = body.description.strip()
+    if COLS.get("video_url") and body.video_url.strip():
+        col_values[COLS["video_url"]] = body.video_url.strip()
+
+    if "media_type" in [c.lower() for c in COLS["all"]]:
+        col_values["media_type"] = "Book - Fiction"
+
+    cols_sql = ", ".join(f'"{k}"' for k in col_values.keys())
+    placeholders = ", ".join(["?"] * len(col_values))
+    turso_exec(f"INSERT INTO catalog_items ({cols_sql}) VALUES ({placeholders});", list(col_values.values()))
+    return {"ok": True}
+
+
+def isbn13_to_10(isbn13: str) -> str:
+    d = re.sub(r"[^0-9]", "", isbn13 or "")
+    if len(d) != 13 or not d.startswith("978"):
+        return ""
+    core = d[3:12]
+    total = sum((10 - i) * int(ch) for i, ch in enumerate(core))
+    rem = 11 - (total % 11)
+    chk = "0" if rem == 11 else ("X" if rem == 10 else str(rem))
+    return core + chk
+
+
+def isbn10_to_13(isbn10: str) -> str:
+    d = re.sub(r"[^0-9Xx]", "", isbn10 or "").upper()
+    if len(d) != 10:
+        return ""
+    core = "978" + d[:9]
+    total = sum((1 if i % 2 == 0 else 3) * int(ch) for i, ch in enumerate(core))
+    chk = (10 - (total % 10)) % 10
+    return core + str(chk)
+
+
+@app.get("/api/check_duplicate")
+def check_duplicate(isbn: str = "", title: str = ""):
+    clean = re.sub(r"[^0-9Xx]", "", isbn or "").upper()
+    candidates = set()
+    if clean:
+        candidates.add(clean)
+        if len(clean) == 13:
+            i10 = isbn13_to_10(clean)
+            if i10:
+                candidates.add(i10)
+        elif len(clean) == 10:
+            i13 = isbn10_to_13(clean)
+            if i13:
+                candidates.add(i13)
+
+    if candidates:
+        norm_sql = f"REPLACE(REPLACE(UPPER(TRIM(COALESCE(\"{COLS['isbn']}\", ''))), '-', ''), ' ', '')"
+        placeholders = ", ".join(["?"] * len(candidates))
+        matches = turso_exec(
+            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE {norm_sql} IN ({placeholders}) LIMIT 5;",
+            list(candidates),
+        )
+        if matches:
+            return {"matches": matches, "matchedBy": "isbn"}
+
+    clean_t = re.sub(r"\(.*?\)", "", title or "").strip().lower()
+    clean_t = re.sub(r"^star trek:\s*", "", clean_t).strip()
+    if len(clean_t) >= 4:
+        matches = turso_exec(
+            f"SELECT rowid AS _rowid, * FROM catalog_items WHERE LOWER(COALESCE(\"{COLS['title']}\", '')) LIKE ? LIMIT 5;",
+            [f"%{clean_t}%"],
+        )
+        if matches:
+            return {"matches": matches, "matchedBy": "title"}
+
+    return {"matches": [], "matchedBy": None}
+
+
+@app.get("/api/lookup/{isbn}")
+def lookup_isbn_metadata(isbn: str):
+    clean = re.sub(r"[^0-9Xx]", "", isbn or "")
+    if not clean:
+        raise HTTPException(status_code=400, detail="Invalid ISBN")
+    out = {"isbn": clean}
+    headers = {"User-Agent": "CollecTrek-Mobile/1.0"}
+
+    try:
+        r = requests.get(
+            "https://www.googleapis.com/books/v1/volumes",
+            params={"q": f"isbn:{clean}", "maxResults": 1},
+            headers=headers,
+            timeout=8,
+        )
+        if r.status_code == 200:
+            items = r.json().get("items") or []
+            if items:
+                vi = items[0].get("volumeInfo") or {}
+                imgs = vi.get("imageLinks") or {}
+                cov = (imgs.get("large") or imgs.get("medium") or imgs.get("thumbnail") or "").replace("&edge=curl", "")
+                if cov.startswith("http://"):
+                    cov = "https://" + cov[7:]
+                out.update({
+                    "title": smart_title_case((vi.get("title") or "").strip()),
+                    "creator": normalize_person_name(" and ".join(vi.get("authors") or [])),
+                    "pub_date": str(vi.get("publishedDate") or "").strip(),
+                    "publisher": (vi.get("publisher") or "").strip(),
+                    "page_count": vi.get("pageCount"),
+                    "cover_url": cov,
+                    "description": (vi.get("description") or "").strip(),
+                })
+    except Exception:
+        pass
+
+    try:
+        r = requests.get(f"https://openlibrary.org/isbn/{clean}.json", headers=headers, timeout=7)
+        if r.status_code == 200:
+            d = r.json()
+            if not out.get("title"):
+                out["title"] = smart_title_case((d.get("title") or "").strip())
+            if not out.get("pub_date"):
+                out["pub_date"] = str(d.get("publish_date") or "").strip()
+            if not out.get("publisher") and d.get("publishers"):
+                out["publisher"] = str(d["publishers"][0]).strip()
+            if not out.get("page_count") and d.get("number_of_pages"):
+                out["page_count"] = d.get("number_of_pages")
+            if not out.get("creator"):
+                names = []
+                for a in d.get("authors") or []:
+                    key = a.get("key")
+                    if key:
+                        ar = requests.get(f"https://openlibrary.org{key}.json", headers=headers, timeout=5)
+                        if ar.status_code == 200 and ar.json().get("name"):
+                            names.append(ar.json()["name"].strip())
+                out["creator"] = normalize_person_name(" and ".join(names))
+            if not out.get("cover_url"):
+                ol_cov = f"https://covers.openlibrary.org/b/isbn/{clean}-L.jpg?default=false"
+                hr = requests.head(ol_cov, headers=headers, timeout=5, allow_redirects=True)
+                if hr.status_code == 200:
+                    out["cover_url"] = ol_cov
+    except Exception:
+        pass
+
+    return out
+
+
+@app.get("/print", response_class=HTMLResponse)
+def printable_checklist(
+    q: str = "", view: str = "all", series: str = "", sub_series: str = "", author: str = "", artist: str = "", desc: int = 0
+):
+    rows = query_filtered_items(
+        q=q, view=view, series=series, sub_series=sub_series, author=author, artist=artist, include_desc=bool(desc)
+    )
+    grouped = {}
+    for r in rows:
+        ser = (r.get(COLS["series"]) or "Uncategorized").strip()
+        sub = (r.get(COLS["sub_category"]) or r.get(COLS["parent_set"]) or "").strip() if COLS.get("sub_category") else ""
+        group_label = f"{ser} — {sub}" if sub else ser
+        grouped.setdefault(group_label, []).append(r)
+
+    blocks = []
+    for grp_name in sorted(grouped.keys()):
+        trs = []
+        for r in grouped[grp_name]:
+            st = str(r.get(COLS["status"]) or "").strip().lower()
+            chk = "&#9745;" if st in ("owned", "yes", "1", "true", "have") else "&#9744;"
+            cid = html.escape(str(r.get(COLS["catalog_id"]) or r.get(COLS["series_num"]) or ""))
+            title = html.escape(str(r.get(COLS["title"]) or ""))
+            creator = html.escape(str(r.get(COLS["creator"]) or ""))
+            pub = html.escape(str(r.get(COLS["publisher"]) or "")) if COLS.get("publisher") else ""
+            pdate = html.escape(str(r.get(COLS["pub_date"]) or ""))
+            isbn = html.escape(str(r.get(COLS["isbn"]) or ""))
+            syn_html = ""
+            if desc and COLS["description"] and r.get(COLS["description"]):
+                raw_d = str(r[COLS["description"]]).strip()
+                short_d = html.escape(raw_d[:360] + ("..." if len(raw_d) > 360 else ""))
+                syn_html = f'<div class="syn">{short_d}</div>'
+            trs.append(
+                f"<tr><td class='c'>{chk}</td><td class='m'>{cid}</td><td><strong>{title}</strong>{syn_html}</td>"
+                f"<td>{creator}</td><td>{pub}</td><td>{pdate}</td><td class='m'>{isbn}</td></tr>"
+            )
+        blocks.append(
+            f"<h2>{html.escape(grp_name)} ({len(grouped[grp_name])})</h2>"
+            f"<table><thead><tr><th>Have</th><th>ID</th><th>Title</th><th>Author</th><th>Publisher</th><th>Date</th><th>ISBN</th></tr></thead>"
+            f"<tbody>{''.join(trs)}</tbody></table>"
+        )
+
+    stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CollecTrek Printable List</title>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #111; margin: 18px; font-size: 9.5pt; }}
+  .bar {{ background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px; border-radius: 6px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; }}
+  .bar button {{ background: #0f172a; color: #fff; border: none; padding: 8px 14px; border-radius: 5px; font-weight: bold; }}
+  h1 {{ margin: 0 0 4px 0; font-size: 16pt; }}
+  h2 {{ background: #e2e8f0; padding: 5px 8px; font-size: 11pt; margin: 16px 0 6px 0; border-left: 4px solid #0f172a; }}
+  table {{ width: 100%; border-collapse: collapse; }}
+  th, td {{ border-bottom: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; vertical-align: top; }}
+  td.c {{ width: 28px; text-align: center; font-size: 12pt; }}
+  td.m {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
+  .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
+  @media print {{ .bar {{ display: none; }} }}
+</style></head><body>
+  <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
+  <h1>CollecTrek Checklist</h1>
+  {''.join(blocks)}
+</body></html>"""
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CollecTrek</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#0B0D13">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0B0D13; color: #ECE6DC; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
+    header { background: #11151F; border-bottom: 2px solid #C88A4B; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
+    header h1 { margin: 0; font-size: 1.15rem; color: #E2B475; letter-spacing: 0.8px; font-weight: 800; }
+    .hdr-btns { display: flex; gap: 6px; }
+    button { background: #A685AB; color: #0B0D13; border: none; border-radius: 12px; padding: 7px 12px; font-weight: 800; font-size: 0.84rem; cursor: pointer; letter-spacing: 0.3px; }
+    button:hover { background: #C3A6C7; }
+    button.primary { background: #D99B52; color: #0B0D13; }
+    button.primary:hover { background: #E8B372; }
+    button.green { background: #7FA3CF; color: #0B0D13; }
+    button.green:hover { background: #9FBCE0; }
+    button.blue { background: #8FA8D6; color: #0B0D13; }
+    button.blue:hover { background: #ADC2E8; }
+    button.active { background: #D99B52; color: #0B0D13; box-shadow: 0 0 0 2px #F3EFE6 inset; }
+    .controls { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #11151F; border-bottom: 1px solid #242C3D; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    input, select, textarea { background: #141925; color: #F5F2EB; border: 2px solid #7E9AC7; border-radius: 10px; padding: 8px 10px; font-size: 0.92rem; width: 100%; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #D99B52; background: #192030; }
+    select:disabled { opacity: 0.45; border-color: #364156; }
+    .filters select { flex: 1; min-width: 110px; }
+    #statsBar { font-size: 0.82rem; color: #E2B475; font-weight: 700; padding: 2px 2px; }
+    #results { padding: 10px 12px 70px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .card { background: #141925; border: 1px solid #2A3447; border-left: 4px solid #C88A4B; border-radius: 10px; padding: 10px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+    .card:active { border-color: #D99B52; background: #192030; }
+    .thumb { width: 46px; height: 70px; border-radius: 6px; object-fit: cover; background: #0B0D13; border: 1px solid #3A465E; flex-shrink: 0; }
+    .card-body { flex: 1; min-width: 0; }
+    .card-title { font-weight: 700; font-size: 0.98rem; color: #F3EFE6; margin-bottom: 3px; }
+    .card-meta { font-size: 0.82rem; color: #B8B2A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { font-size: 0.72rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; flex-shrink: 0; letter-spacing: 0.3px; }
+    .badge.owned { background: rgba(127, 163, 207, 0.18); color: #9FBCE0; border: 1px solid #7FA3CF; }
+    .badge.wish { background: rgba(217, 155, 82, 0.18); color: #E2B475; border: 1px solid #D99B52; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.84); z-index: 50; overflow-y: auto; padding: 16px 12px; }
+    .modal.open { display: block; }
+    .sheet { background: #11151F; border: 2px solid #9E7FA3; border-radius: 14px; max-width: 520px; margin: 0 auto; padding: 16px; }
+    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #242C3D; padding-bottom: 8px; }
+    .sheet-top h2 { margin: 0; font-size: 1.08rem; color: #E2B475; font-weight: 800; }
+    .detail-head { display: flex; gap: 12px; margin-bottom: 12px; }
+    .detail-cover { width: 92px; height: 140px; border-radius: 7px; object-fit: cover; background: #0B0D13; border: 1px solid #C88A4B; flex-shrink: 0; }
+    .syn-box { background: #0E121B; border: 1px solid #242C3D; border-radius: 8px; padding: 10px; font-size: 0.88rem; line-height: 1.48; color: #E6DFD3; margin: 10px 0; max-height: 180px; overflow-y: auto; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; }
+    .field { margin-bottom: 8px; }
+    .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
+  </style>
+  <link rel="stylesheet" href="/static/lcars_web.css?v=4" />
+</head>
+<body>
+  <header>
+    <h1>COLLECTREK</h1>
+    <div class="hdr-btns">
+      <button onclick="openPrintableList()">Print</button>
+      <button class="blue" onclick="openScanner()">Scan ISBN</button>
+      <button id="pinBtn" onclick="promptPin()">Unlock Edit</button>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="row">
+      <button id="btn-all" class="active" onclick="setView('all')">All</button>
+      <button id="btn-owned" onclick="setView('owned')">Owned</button>
+      <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
+      <button class="green" onclick="openAddModal()">+ Add</button>
+    </div>
+    <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
+    <div id="suggestChips" style="display:flex;gap:6px;overflow-x:auto;padding:4px 0 2px;">
+      <button type="button" onclick="quickSuggest('Spock')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Spock</button>
+      <button type="button" onclick="quickSuggest('TOS')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">TOS</button>
+      <button type="button" onclick="quickSuggest('Time Travel')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Time Travel</button>
+      <button type="button" onclick="quickSuggest('Borg')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Borg</button>
+      <button type="button" onclick="quickSuggest('Q')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Q</button>
+    </div>
+    <div id="suggestBox" style="display:none;margin-top:4px;padding:6px 8px;border:1px solid #334;border-radius:8px;background:#111622;font-size:13px;"></div>
+    <div class="row filters">
+      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
+      <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
+      <select id="authorFilter" onchange="loadItems()"><option value="">All Authors</option></select>
+      <select id="artistFilter" onchange="loadItems()"><option value="">All Cover Artists</option></select>
+    </div>
+    <div id="statsBar">Connecting to Turso...</div>
+  </div>
+
+  <div id="results">Loading catalog...</div>
+  <div style="text-align:center;padding-bottom:24px;">
+    <button id="loadMoreBtn" style="display:none;" onclick="renderMore()">Load More</button>
+  </div>
+
+  <!-- Detail Modal -->
+  <div id="detailModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-top">
+        <h2 id="dTitle">Book Details</h2>
+        <button onclick="closeModal('detailModal')">Close</button>
+      </div>
+      <div class="detail-head">
+        <img id="dCover" class="detail-cover" src="" alt="" style="display:none;">
+        <div>
+          <div id="dAuthor" style="font-weight:700;margin-bottom:4px;"></div>
+          <div id="dSeries" style="font-size:0.84rem;color:#8FB8DE;margin-bottom:4px;"></div>
+          <div id="dMeta" style="font-size:0.8rem;color:#B8B2A6;line-height:1.4;"></div>
+        </div>
+      </div>
+      <div id="dSynopsisWrap" style="display:none;">
+        <div style="font-size:0.78rem;color:#E2B475;font-weight:700;">SYNOPSIS</div>
+        <div id="dSynopsis" class="syn-box"></div>
+      </div>
+      <div id="dTatMediaCard" style="display:none; background:#121620; border:1px solid #C88A4B; border-radius:10px; padding:10px; margin:8px 0;">
+        <a id="dTatThumbLink" href="#" target="_blank" rel="noopener" style="display:block; text-decoration:none;">
+          <img id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
+        </a>
+        <a id="dTatWatchBtn" href="#" target="_blank" rel="noopener" style="display:block; text-align:center; margin-top:8px; background:#D99B52; color:#0B0D13; font-weight:800; padding:9px 12px; border-radius:8px; text-decoration:none; font-size:0.9rem;">
+          ? WATCH TALK ABOUT TREK
+        </a>
+      </div>
+      <div class="field">
+        <label>Talk About Trek Video URL</label>
+        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
+      </div>
+      <div class="field">
+        <label>My Notes</label>
+        <textarea id="dNotes" rows="2" placeholder="Edition, condition, signed copy..."></textarea>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button class="green" style="flex:1;" onclick="saveDetailStatus('Owned')">Mark Owned</button>
+        <button class="primary" style="flex:1;" onclick="saveDetailStatus('Wishlist')">Mark Wishlist</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scanner & Add Modal -->
+  <div id="scanModal" class="modal">
+    <div class="sheet">
+      <div class="sheet-top">
+        <h2>Scan Barcode / Add Book</h2>
+        <button onclick="closeScanner()">Close</button>
+      </div>
+      <div id="reader"></div>
+      <div class="row" style="margin-bottom:10px;">
+        <input id="manualIsbn" placeholder="Enter or scan ISBN / UPC..." style="flex:1;">
+        <button class="blue" onclick="lookupIsbn()">Lookup</button>
+      </div>
+      <div id="dupAlert" style="display:none;padding:10px;border-radius:8px;margin-bottom:10px;font-size:0.86rem;line-height:1.4;"></div>
+      <div id="scanMsg" style="font-size:0.82rem;color:#8FB8DE;margin-bottom:8px;"></div>
+      <div class="field"><label>Title</label><input id="addTitle"></div>
+      <div class="field"><label>Author</label><input id="addCreator"></div>
+      <div class="row">
+        <div class="field" style="width:115px;"><label>Series</label><select id="addSeries" onchange="onAddSeriesChange()"></select></div>
+        <div class="field" style="flex:1;"><label>Sub-Series</label><select id="addSubSeries"></select></div>
+        <div class="field" style="width:68px;"><label>#</label><input id="addNum"></div>
+      </div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label>Publisher</label><input id="addPublisher"></div>
+        <div class="field" style="width:110px;"><label>Pub Date</label><input id="addPubDate"></div>
+      </div>
+      <div class="field"><label>Cover URL</label><input id="addCoverUrl"></div>
+      <div class="field"><label>Synopsis</label><textarea id="addDesc" rows="2"></textarea></div>
+      <div class="row" style="margin-top:10px;">
+        <button class="green" style="flex:1;" onclick="submitNewBook('Owned')">+ Add to Owned</button>
+        <button class="primary" style="flex:1;" onclick="submitNewBook('Wishlist')">+ Add to Wishlist</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentView = 'all';
+    let allItems = [];
+    let renderedCount = 0;
+    let colMap = {};
+    let subSeriesMap = {};
+    let activeBook = null;
+    let adminPin = localStorage.getItem('collectrek_pin') || '';
+    let searchTimer = null;
+    let qrScanner = null;
+
+    function updatePinButton() {
+      const btn = document.getElementById('pinBtn');
+      btn.textContent = adminPin ? 'Unlocked' : 'Unlock Edit';
+      if (adminPin) btn.classList.add('green'); else btn.classList.remove('green');
+    }
+
+    function promptPin() {
+      const p = prompt('Enter Admin PIN to enable editing:', adminPin || '');
+      if (p !== null) {
+        adminPin = p.trim();
+        localStorage.setItem('collectrek_pin', adminPin);
+        updatePinButton();
+      }
+    }
+
+    function setView(view) {
+      currentView = view;
+      ['all', 'owned', 'wishlist'].forEach(v => document.getElementById('btn-' + v).classList.remove('active'));
+      document.getElementById('btn-' + view).classList.add('active');
+      loadItems();
+    }
+
+    function openPrintableList() {
+      const q = document.getElementById('searchInput').value;
+      const series = document.getElementById('seriesFilter').value;
+      const subSeries = document.getElementById('subSeriesFilter').value;
+      const author = document.getElementById('authorFilter').value;
+      const artist = document.getElementById('artistFilter').value;
+      const includeDesc = confirm('Include book synopses on the printable checklist? OK = Yes, Cancel = Compact List') ? 1 : 0;
+      const url = `/print?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}&desc=${includeDesc}`;
+      window.location.href = url;
+    }
+
+    function extractVideoUrl(item) {
+      if (!item) return '';
+      const direct = (colMap.video_url && item[colMap.video_url]) ? String(item[colMap.video_url]).trim() : '';
+      if (direct.startsWith('http')) return direct;
+      const notes = (colMap.notes && item[colMap.notes]) ? String(item[colMap.notes]) : '';
+      const m = notes.match(/https?:\\/\\/(?:www\\.)?(?:youtube\\.com\\/watch\\?v=|youtu\\.be\\/)[A-Za-z0-9_-]+/);
+      return m ? m[0] : '';
+    }
+
+    function extractYouTubeId(url) {
+      if (!url) return '';
+      const m = url.match(/(?:v=|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : '';
+    }
+
+    function refreshDetailVideoCard() {
+      const card = document.getElementById('dTatMediaCard');
+      const url = (document.getElementById('dVideoUrl').value || '').trim();
+      const vid = extractYouTubeId(url);
+      if (url && url.startsWith('http')) {
+        document.getElementById('dTatThumbLink').href = url;
+        document.getElementById('dTatWatchBtn').href = url;
+        const img = document.getElementById('dTatThumbImg');
+        if (vid) {
+          img.src = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+          img.style.display = 'block';
+        } else {
+          img.style.display = 'none';
+        }
+        card.style.display = 'block';
+      } else {
+        card.style.display = 'none';
+      }
+    }
+
+    function isItemOwned(statusVal) {
+      const s = (statusVal || '').toString().trim().toLowerCase();
+      return ['owned', 'yes', '1', 'true', 'have'].includes(s);
+    }
+
+    function debouncedLoad() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadItems, 260);
+    }
+
+    function onSeriesChange() {
+      const ser = document.getElementById('seriesFilter').value;
+      const subSel = document.getElementById('subSeriesFilter');
+      subSel.innerHTML = '';
+      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
+      if (subs.length > 0) {
+        const allOpt = document.createElement('option');
+        allOpt.value = '';
+        allOpt.textContent = 'All Sub-Series';
+        subSel.appendChild(allOpt);
+        subs.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; subSel.appendChild(o); });
+        subSel.disabled = false;
+      } else {
+        const noneOpt = document.createElement('option');
+        noneOpt.value = '';
+        noneOpt.textContent = 'No Sub-Series';
+        subSel.appendChild(noneOpt);
+        subSel.disabled = true;
+      }
+      loadItems();
+    }
+
+    async function loadFilters() {
+      try {
+        const res = await fetch('/api/filters');
+        if (!res.ok) return;
+        const data = await res.json();
+        colMap = data.colMap || colMap;
+        subSeriesMap = data.subSeriesMap || {};
+        const sSel = document.getElementById('seriesFilter');
+        (data.series || []).forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sSel.appendChild(o); });
+        const aSel = document.getElementById('authorFilter');
+        (data.authors || []).forEach(a => { const o = document.createElement('option'); o.value = a; o.textContent = a; aSel.appendChild(o); });
+        const artSel = document.getElementById('artistFilter');
+        (data.artists || []).forEach(ar => { const o = document.createElement('option'); o.value = ar; o.textContent = ar; artSel.appendChild(o); });
+      } catch (e) {
+        console.warn('Filter warning:', e);
+      }
+    }
+
+    async function loadItems() {
+      const container = document.getElementById('results');
+      container.innerHTML = 'Loading catalog...';
+      try {
+        const q = document.getElementById('searchInput').value;
+        const series = document.getElementById('seriesFilter').value;
+        const subSeries = document.getElementById('subSeriesFilter').value;
+        const author = document.getElementById('authorFilter').value;
+        const artist = document.getElementById('artistFilter').value;
+        const res = await fetch(`/api/items?view=${encodeURIComponent(currentView)}&q=${encodeURIComponent(q)}&series=${encodeURIComponent(series)}&sub_series=${encodeURIComponent(subSeries)}&author=${encodeURIComponent(author)}&artist=${encodeURIComponent(artist)}`);
+        if (!res.ok) {
+          const txt = await res.text();
+          throw new Error(`HTTP ${res.status}: ${txt.slice(0, 180)}`);
+        }
+        const data = await res.json();
+        allItems = data.items || [];
+        colMap = data.colMap || colMap;
+        renderedCount = 0;
+        container.innerHTML = '';
+
+        const ownedCnt = allItems.filter(it => isItemOwned(it[colMap.status])).length;
+        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned in view: ${ownedCnt}`;
+        renderMore();
+      } catch (err) {
+        container.innerHTML = `<div style="background:#1e293b;border:1px solid #ef4444;color:#fca5a5;padding:12px;border-radius:10px;"><strong>Catalog Load Error:</strong> ${err.message}</div>`;
+      }
+    }
+
+    function renderMore() {
+      const container = document.getElementById('results');
+      const slice = allItems.slice(renderedCount, renderedCount + 80);
+      slice.forEach((item, offset) => {
+        const idx = renderedCount + offset;
+        const owned = isItemOwned(item[colMap.status]);
+        const tatUrl = extractVideoUrl(item);
+        const tatBadge = tatUrl ? ' <span style="background:rgba(217,155,82,0.2);color:#E8B372;border:1px solid #C88A4B;border-radius:6px;padding:1px 6px;font-size:0.72rem;font-weight:800;">? TALKED ABOUT</span>' : '';
+        const catId = (colMap.catalog_id && item[colMap.catalog_id]) ? `[${item[colMap.catalog_id]}] ` : '';
+        const title = item[colMap.title] || 'Untitled';
+        const author = item[colMap.creator] || '';
+        const series = item[colMap.series] || '';
+        const subVal = (colMap.sub_category && item[colMap.sub_category]) || (colMap.parent_set && item[colMap.parent_set]) || '';
+        const subCat = subVal ? ` (${subVal})` : '';
+        const num = item[colMap.series_num] ? ` #${item[colMap.series_num]}` : '';
+        const pub = (colMap.publisher && item[colMap.publisher]) ? ` • ${item[colMap.publisher]}` : '';
+        const pages = (colMap.page_count && item[colMap.page_count]) ? ` • ${item[colMap.page_count]}p` : '';
+        const cov = colMap.cover_url ? (item[colMap.cover_url] || '') : '';
+
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.onclick = () => openDetail(idx);
+
+        if (cov) {
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.loading = 'lazy';
+          img.src = cov;
+          img.onerror = () => { img.style.display = 'none'; };
+          card.appendChild(img);
+        }
+
+        const body = document.createElement('div');
+        body.className = 'card-body';
+        body.innerHTML = `<div class="card-title"><span style="color:#E2B475;font-size:0.8rem;">${escapeHtml(catId)}</span>${escapeHtml(title)}</div>` +
+          `<div class="card-meta">${escapeHtml(series + subCat + num)}${author ? ' • ' + escapeHtml(author) : ''}${escapeHtml(pub + pages)}</div>`;
+        card.appendChild(body);
+
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (owned ? 'owned' : 'wish');
+        badge.textContent = owned ? 'Owned' : 'Wishlist';
+        card.appendChild(badge);
+
+        container.appendChild(card);
+      });
+      renderedCount += slice.length;
+      document.getElementById('loadMoreBtn').style.display = renderedCount < allItems.length ? 'inline-block' : 'none';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function openDetail(idx) {
+      activeBook = allItems[idx];
+      if (!activeBook) return;
+      document.getElementById('dTitle').textContent = activeBook[colMap.title] || 'Book Details';
+      document.getElementById('dAuthor').textContent = activeBook[colMap.creator] || 'Unknown Author';
+      const cid = (colMap.catalog_id && activeBook[colMap.catalog_id]) ? `${activeBook[colMap.catalog_id]} • ` : '';
+      const ser = activeBook[colMap.series] || '';
+      const subVal = (colMap.sub_category && activeBook[colMap.sub_category]) || (colMap.parent_set && activeBook[colMap.parent_set]) || '';
+      const subCat = subVal ? ` (${subVal})` : '';
+      const num = activeBook[colMap.series_num] ? ` #${activeBook[colMap.series_num]}` : '';
+      document.getElementById('dSeries').textContent = cid + ser + subCat + num;
+
+      const metaParts = [];
+      if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
+      if (colMap.publisher && activeBook[colMap.publisher]) metaParts.push(`Publisher: ${activeBook[colMap.publisher]}`);
+      if (activeBook[colMap.pub_date]) metaParts.push(`Published: ${activeBook[colMap.pub_date]}`);
+      if (colMap.page_count && activeBook[colMap.page_count]) metaParts.push(`Pages: ${activeBook[colMap.page_count]}`);
+      if (activeBook[colMap.isbn]) metaParts.push(`ISBN: ${activeBook[colMap.isbn]}`);
+      document.getElementById('dMeta').innerHTML = metaParts.map(escapeHtml).join('<br>');
+
+      const cov = colMap.cover_url ? (activeBook[colMap.cover_url] || '') : '';
+      const img = document.getElementById('dCover');
+      if (cov) { img.src = cov; img.style.display = 'block'; } else { img.style.display = 'none'; }
+
+      document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
+      document.getElementById('dVideoUrl').value = extractVideoUrl(activeBook);
+      refreshDetailVideoCard();
+      const synWrap = document.getElementById('dSynopsisWrap');
+      synWrap.style.display = 'none';
+      document.getElementById('detailModal').classList.add('open');
+
+      const itemId = activeBook[colMap.id] || activeBook._rowid;
+      if (itemId && colMap.description) {
+        fetch(`/api/item/${encodeURIComponent(itemId)}`)
+          .then(r => r.ok ? r.json() : null)
+          .then(d => {
+            if (!d || !d.item || !activeBook) return;
+            const fetchedVid = extractVideoUrl(d.item);
+            if (fetchedVid && !document.getElementById('dVideoUrl').value) { document.getElementById('dVideoUrl').value = fetchedVid; refreshDetailVideoCard(); }
+            const fullSyn = (d.item[colMap.description] || '').trim();
+            if (fullSyn) {
+              document.getElementById('dSynopsis').textContent = fullSyn;
+              synWrap.style.display = 'block';
+            }
+          })
+          .catch(() => {});
+      }
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    async function saveDetailStatus(newStatus) {
+      if (!activeBook) return;
+      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      const itemId = activeBook[colMap.id] || activeBook._rowid;
+      const notes = document.getElementById('dNotes').value;
+      const video_url = document.getElementById('dVideoUrl').value.trim();
+      const res = await fetch(`/api/item/${encodeURIComponent(itemId)}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url })
+      });
+      if (!res.ok) {
+        alert('Save failed — check your Admin PIN.');
+        return;
+      }
+      closeModal('detailModal');
+      loadItems();
+    }
+
+
+    const DEFAULT_SERIES_LIST = [
+      'TOS', 'TNG', 'DS9', 'VOY', 'ENT', 'DIS', 'PIC', 'SNW',
+      'LD', 'PRO', 'KEL', 'TAS', 'NF', 'SCE', 'MUL', 'REF', 'BIO', 'Scanned / Added'
+    ];
+
+    function populateAddSeriesDropdown(selectedSeries = 'REF', selectedSub = '') {
+      const sSel = document.getElementById('addSeries');
+      const existingOpts = Array.from(document.getElementById('seriesFilter').options)
+        .map(o => o.value).filter(Boolean);
+      const merged = Array.from(new Set([...DEFAULT_SERIES_LIST, ...existingOpts]));
+      sSel.innerHTML = '';
+      merged.forEach(code => {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = code;
+        sSel.appendChild(opt);
+      });
+      if (selectedSeries && merged.includes(selectedSeries)) {
+        sSel.value = selectedSeries;
+      }
+      onAddSeriesChange(selectedSub);
+    }
+
+    function onAddSeriesChange(preselectSub = '') {
+      const ser = document.getElementById('addSeries').value;
+      const subSel = document.getElementById('addSubSeries');
+      subSel.innerHTML = '';
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = '(None / General)';
+      subSel.appendChild(noneOpt);
+
+      const subs = (ser && subSeriesMap[ser]) ? subSeriesMap[ser] : [];
+      subs.forEach(sub => {
+        const opt = document.createElement('option');
+        opt.value = sub;
+        opt.textContent = sub;
+        subSel.appendChild(opt);
+      });
+      if (preselectSub) {
+        subSel.value = preselectSub;
+      }
+    }
+
+    function cleanBookTitleJS(raw) {
+      if (!raw) return '';
+      const minor = new Set(['a','an','the','and','but','or','for','nor','on','at','to','from','by','of','in','with','as']);
+      const forceUp = new Set(['TOS','TNG','DS9','VOY','ENT','DIS','PIC','SNW','LD','PRO','SFA','USS','IKS','NCC','NX','IDW','DK','RPG','TV','II','III','IV','V','VI','VII','VIII','IX','X']);
+      const words = raw.replace(/\s+/g, ' ').trim().split(' ');
+      let afterBreak = true;
+      return words.map((w, idx) => {
+        const isLast = idx === words.length - 1;
+        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?…]*)$/);
+        if (!m || !m[2]) return w;
+        const [, lead, core, trail] = m;
+        const up = core.toUpperCase();
+        const low = core.toLowerCase();
+        let fixed = core;
+        if (forceUp.has(up)) fixed = up;
+        else if (low === 'trek') fixed = 'Trek';
+        else if (low === 'wreck') fixed = 'Wreck';
+        else if (low === 'spock') fixed = 'Spock';
+        else if (low === 'starfleet') fixed = 'Starfleet';
+        else if (!afterBreak && !isLast && minor.has(low)) fixed = low;
+        else fixed = core[0].toUpperCase() + core.slice(1).toLowerCase();
+        const out = lead + fixed + trail;
+        afterBreak = /[:/–—-]$/.test(out);
+        return out;
+      }).join(' ');
+    }
+
+    function openAddModal() {
+      document.getElementById('scanMsg').textContent = '';
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'none';
+      alertBox.innerHTML = '';
+      populateAddSeriesDropdown('REF', '');
+      document.getElementById('scanModal').classList.add('open');
+    }
+
+    function openExistingMatch(itemObj) {
+      closeScanner();
+      const targetId = itemObj[colMap.id] || itemObj._rowid;
+      let idx = allItems.findIndex(it => (it[colMap.id] || it._rowid) == targetId);
+      if (idx < 0) {
+        allItems.unshift(itemObj);
+        idx = 0;
+      }
+      openDetail(idx);
+    }
+
+    function showDuplicateAlert(matches, matchedBy) {
+      const m = matches[0];
+      const owned = isItemOwned(m[colMap.status]);
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'block';
+      alertBox.style.background = owned ? 'rgba(127,163,207,0.18)' : 'rgba(217,155,82,0.18)';
+      alertBox.style.border = owned ? '2px solid #7FA3CF' : '2px solid #D99B52';
+      alertBox.style.color = '#f8fafc';
+      const label = owned ? 'ALREADY OWNED IN YOUR COLLECTION' : 'ALREADY IN YOUR CATALOG (WISHLIST)';
+      const badgeColor = owned ? '#9FBCE0' : '#E2B475';
+      const title = escapeHtml(m[colMap.title] || 'Untitled');
+      const author = escapeHtml(m[colMap.creator] || '');
+      const series = escapeHtml(m[colMap.series] || '');
+      const reason = matchedBy === 'isbn' ? 'Matched by ISBN' : 'Possible title match in catalog';
+      alertBox.innerHTML =
+        `<div style="font-weight:800;color:${badgeColor};margin-bottom:4px;">${label}</div>` +
+        `<div><strong>${title}${tatBadge}</strong>${author ? ' — ' + author : ''}</div>` +
+        `<div style="font-size:0.78rem;color:#cbd5e1;margin:3px 0 8px 0;">${series} • ${reason}</div>` +
+        `<button type="button" class="${owned ? 'green' : 'primary'}" style="width:100%;" id="openMatchBtn">View / Edit Existing Record (Avoid Duplicate)</button>`;
+      document.getElementById('openMatchBtn').onclick = () => openExistingMatch(m);
+    }
+
+    function openScanner() {
+      openAddModal();
+      if (typeof Html5Qrcode === 'undefined') {
+        document.getElementById('scanMsg').textContent = 'Camera library still loading — enter ISBN manually or retry in a second.';
+        return;
+      }
+      try {
+        const eanFormats = typeof Html5QrcodeSupportedFormats !== 'undefined'
+          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8]
+          : undefined;
+        qrScanner = new Html5Qrcode('reader', eanFormats ? { formatsToSupport: eanFormats } : undefined);
+        qrScanner.start(
+          { facingMode: 'environment' },
+          { fps: 12, qrbox: { width: 260, height: 120 } },
+          (decodedText) => {
+            const digits = decodedText.replace(/[^0-9]/g, '');
+            if (digits.length === 12 || (digits.length === 13 && !digits.startsWith('978') && !digits.startsWith('979'))) {
+              document.getElementById('scanMsg').textContent = `Ignored retail UPC (${digits}) — scan the 978 ISBN barcode (usually inside the front cover).`;
+              return;
+            }
+            document.getElementById('manualIsbn').value = digits;
+            closeScannerCameraOnly();
+            lookupIsbn();
+          },
+          () => {}
+        ).catch(err => {
+          document.getElementById('scanMsg').textContent = 'Camera unavailable: ' + err;
+        });
+      } catch (e) {
+        document.getElementById('scanMsg').textContent = 'Scanner init notice: ' + e.message;
+      }
+    }
+
+    function closeScannerCameraOnly() {
+      if (qrScanner) {
+        qrScanner.stop().then(() => qrScanner.clear()).catch(() => {});
+        qrScanner = null;
+      }
+    }
+
+    function closeScanner() {
+      closeScannerCameraOnly();
+      closeModal('scanModal');
+    }
+
+    async function lookupIsbn() {
+      const raw = document.getElementById('manualIsbn').value.replace(/[^0-9Xx]/g, '').toUpperCase();
+      if (!raw) return;
+      const alertBox = document.getElementById('dupAlert');
+      alertBox.style.display = 'none';
+      document.getElementById('scanMsg').textContent = 'Checking your full Turso catalog (ISBN-10 & ISBN-13)...';
+
+      try {
+        const dupRes = await fetch(`/api/check_duplicate?isbn=${encodeURIComponent(raw)}`);
+        if (dupRes.ok) {
+          const dupData = await dupRes.json();
+          if (dupData.matches && dupData.matches.length > 0 && dupData.matchedBy === 'isbn') {
+            document.getElementById('scanMsg').textContent = '';
+            showDuplicateAlert(dupData.matches, 'isbn');
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('Duplicate check warning:', e);
+      }
+
+      document.getElementById('scanMsg').textContent = 'Not matched by ISBN — checking Google Books & Open Library...';
+      try {
+        const res = await fetch(`/api/lookup/${encodeURIComponent(raw)}`);
+        const d = await res.json();
+        if (d.title) document.getElementById('addTitle').value = cleanBookTitleJS(d.title);
+        if (d.creator) document.getElementById('addCreator').value = d.creator;
+        if (d.publisher) document.getElementById('addPublisher').value = d.publisher;
+        if (d.pub_date) document.getElementById('addPubDate').value = d.pub_date;
+        if (d.cover_url) document.getElementById('addCoverUrl').value = d.cover_url;
+        if (d.description) document.getElementById('addDesc').value = d.description;
+        document.getElementById('scanMsg').textContent = d.title ? 'Metadata loaded!' : 'Not found online — enter details below.';
+
+        if (d.title) {
+          const titleCheck = await fetch(`/api/check_duplicate?title=${encodeURIComponent(d.title)}`);
+          if (titleCheck.ok) {
+            const tData = await titleCheck.json();
+            if (tData.matches && tData.matches.length > 0) {
+              showDuplicateAlert(tData.matches, 'title');
+            }
+          }
+        }
+      } catch (e) {
+        document.getElementById('scanMsg').textContent = 'Lookup error: ' + e.message;
+      }
+    }
+
+    async function submitNewBook(status) {
+      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      const title = document.getElementById('addTitle').value.trim();
+      if (!title) { alert('Title is required.'); return; }
+      const res = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: adminPin,
+          title,
+          creator: document.getElementById('addCreator').value.trim(),
+          series_era: document.getElementById('addSeries').value.trim() || 'Scanned / Added',
+          sub_category: document.getElementById('addSubSeries').value.trim(),
+          series_num: document.getElementById('addNum').value.trim(),
+          publisher: document.getElementById('addPublisher').value.trim(),
+          pub_date: document.getElementById('addPubDate').value.trim(),
+          isbn: document.getElementById('manualIsbn').value.trim(),
+          cover_url: document.getElementById('addCoverUrl').value.trim(),
+          description: document.getElementById('addDesc').value.trim(),
+          status
+        })
+      });
+      if (!res.ok) {
+        alert('Could not add book — verify Admin PIN.');
+        return;
+      }
+      closeScanner();
+      loadItems();
+    }
+
+    updatePinButton();
+    loadFilters();
+    loadItems();
+  </script>
+  <script src="/static/lcars_web.js?v=4"></script>
+<script>
+async function quickSuggest(kw) {
+  const inp = document.getElementById('searchInput');
+  const box = document.getElementById('suggestBox');
+  if (inp) {
+    inp.value = kw;
+    if (typeof debouncedLoad === 'function') debouncedLoad();
+  }
+  if (!box) return;
+  box.style.display = 'block';
+  box.textContent = 'Searching suggestions for "' + kw + '"...';
+  try {
+    const res = await fetch('/api/suggest?q=' + encodeURIComponent(kw));
+    const data = await res.json();
+    if (!data.results || !data.results.length) {
+      box.innerHTML = 'No keyword matches for "' + kw + '".';
+      return;
+    }
+    box.innerHTML = '<div style="margin-bottom:4px;color:#9ab;">' + data.count + ' suggestion' + (data.count === 1 ? '' : 's') + ' (incl. descriptions &amp; notes)</div>' +
+      data.results.slice(0, 8).map(r =>
+        '<div style="padding:3px 0;border-top:1px solid #222b3a;display:flex;justify-content:space-between;gap:8px;">' +
+          '<span><strong>' + (r.title || 'Untitled') + '</strong> <small style="color:#89a;">' + (r.creator || '') + '</small></span>' +
+          '<span style="color:#9ab;white-space:nowrap;">' + (r.status || '') + '</span>' +
+        '</div>'
+      ).join('');
+  } catch (e) {
+    box.textContent = 'Suggestion search failed.';
+  }
+}
+</script>
+
+<script>
+async function toggleRead(id, kind, checkboxEl) {
+  const isRead = checkboxEl.checked;
+  checkboxEl.disabled = true;
+  try {
+    const res = await fetch('/api/toggle_read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, kind: kind || 'Book', read: isRead })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      checkboxEl.checked = !isRead;
+      alert('Could not save Read status: ' + (data.error || 'Unknown error'));
+    }
+  } catch (err) {
+    checkboxEl.checked = !isRead;
+    alert('Network error saving Read status.');
+  } finally {
+    checkboxEl.disabled = false;
+  }
+}
+
+function renderReadCheckbox(id, kind, isRead) {
+  const safeKind = (kind || 'Book').replace(/'/g, "\\'");
+  const checked = isRead ? 'checked' : '';
+  return `<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:13px;" onclick="event.stopPropagation();">
+    <input type="checkbox" ${checked} onchange="toggleRead(${id}, '${safeKind}', this)" style="width:18px;height:18px;cursor:pointer;" />
+    <span>Read</span>
+  </label>`;
+}
+</script>
+
+
+<script>
+function formatSuggestBadge(r) {
+  if (r && r.kind === 'Short Story') {
+    const src = r.source_book ? ` ? ${r.source_book}` : '';
+    return `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:#2b3a55;color:#ffd27d;">Story${src}</span>`;
+  }
+  return '';
+}
+</script>
+
+
+<script>
+(function upgradeSuggestBox() {
+  const box = document.getElementById('suggestBox');
+  if (!box || box.dataset.upgraded === '1') return;
+  box.dataset.upgraded = '1';
+
+  // Ensure a real text input sits at the top of the suggest box
+  let inp = document.getElementById('suggestInput');
+  if (!inp) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;gap:6px;margin:8px 0;';
+    wrap.innerHTML = `
+      <input id="suggestInput" type="search" placeholder="Search books, short stories, authors, themes..."
+        style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:15px;" />
+      <button type="button" id="suggestGoBtn"
+        style="padding:10px 14px;border-radius:10px;border:none;background:#f59e0b;color:#0f172a;font-weight:700;cursor:pointer;">Go</button>
+    `;
+    box.parentNode.insertBefore(wrap, box);
+    inp = wrap.querySelector('#suggestInput');
+    wrap.querySelector('#suggestGoBtn').addEventListener('click', () => runMobileSuggest(inp.value));
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runMobileSuggest(inp.value); }
+    });
+  }
+
+  window.runMobileSuggest = async function(q) {
+    const term = (q || '').trim();
+    if (inp) inp.value = term;
+    if (term.length < 2) {
+      box.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:6px 2px;">Type at least 2 letters or tap a topic chip.</div>';
+      return;
+    }
+    box.innerHTML = '<div style="color:#94a3b8;font-size:13px;padding:6px 2px;">Searching catalog & short stories...</div>';
+    try {
+      const res = await fetch('/api/suggest?q=' + encodeURIComponent(term));
+      const data = await res.json();
+      const results = data.results || [];
+      if (!results.length) {
+        box.innerHTML = `<div style="color:#94a3b8;font-size:13px;padding:6px 2px;">No matches for "${term}".</div>`;
+        return;
+      }
+      box.innerHTML = results.map(r => {
+        const isStory = r.kind === 'Short Story';
+        const badge = isStory
+          ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:#2b3a55;color:#ffd27d;">Story${r.source_book ? ' ? ' + r.source_book : ''}</span>`
+          : '';
+        const isRead = r.status === 'Read' || r.read_status === 'Read' || r.consumed === 1;
+        const chk = (typeof renderReadCheckbox === 'function')
+          ? renderReadCheckbox(r.id, isStory ? 'Short Story' : 'Book', isRead)
+          : '';
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid #1e293b;">
+          <div style="min-width:0;">
+            <div style="font-weight:600;color:#f8fafc;font-size:14px;">${r.title || ''}${badge}</div>
+            <div style="color:#94a3b8;font-size:12px;">${r.creator || ''}${r.series ? ' ? ' + r.series : ''}</div>
+          </div>
+          <div style="flex-shrink:0;">${chk}</div>
+        </div>`;
+      }).join('');
+    } catch (err) {
+      box.innerHTML = '<div style="color:#f87171;font-size:13px;padding:6px 2px;">Error loading suggestions.</div>';
+    }
+  };
+
+  // Override quickSuggest() so tapping chips like TOS / Spock / Borg immediately runs the upgraded box
+  window.quickSuggest = function(term) {
+    window.runMobileSuggest(term);
+  };
+})();
+</script>
+
+</body>
+</html>"""
+
+
+@app.get("/api/author_search")
+async def api_author_search(q: str = ""):
+    """Return both catalog_items (books) and short_stories matching an author query."""
+    term = (q or "").strip()
+    if not term:
+        return {"query": term, "results": []}
+    pattern = f"%{term}%"
+    sql = """
+    SELECT
+        ci.id AS id,
+        ci.title AS title,
+        ci.creator AS author,
+        ci.series_era AS series,
+        CASE
+            WHEN MAX(CASE WHEN uc.consumed IN (1, '1', 'Read', 'Yes', 'true', 'True') THEN 1 ELSE 0 END) = 1 THEN 'Read'
+            ELSE 'Unread'
+        END AS read_status,
+        'Book' AS kind,
+        NULL AS source_book
+    FROM catalog_items ci
+    LEFT JOIN user_copies uc ON uc.catalog_item_id = ci.id
+    WHERE ci.creator LIKE ?
+    GROUP BY ci.id
+
+    UNION ALL
+
+    SELECT
+        id,
+        title,
+        author,
+        series,
+        read_status,
+        'Short Story' AS kind,
+        source_book
+    FROM short_stories
+    WHERE author LIKE ?
+
+    ORDER BY kind ASC, title ASC
+    LIMIT 100;
+    """
+    rows = turso_exec(sql, [pattern, pattern])
+    return {"query": term, "results": rows}
+
+
+@app.post("/api/toggle_read")
+async def api_toggle_read(payload: dict):
+    """Toggle Read/Unread status for either a Book (user_copies.consumed) or a Short Story (short_stories.read_status)."""
+    item_id = payload.get("id")
+    kind = (payload.get("kind") or "Book").strip()
+    is_read = bool(payload.get("read", False))
+
+    if item_id is None:
+        return {"ok": False, "error": "Missing id"}
+
+    if kind == "Short Story":
+        new_status = "Read" if is_read else "Unread"
+        turso_exec(
+            "UPDATE short_stories SET read_status = ? WHERE id = ?;",
+            [new_status, int(item_id)],
+        )
+        return {"ok": True, "id": item_id, "kind": kind, "read": is_read, "status": new_status}
+
+    # Default: Book (catalog_items -> user_copies.consumed)
+    val = 1 if is_read else 0
+    existing = turso_exec(
+        "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
+        [int(item_id)],
+    )
+    if existing:
+        turso_exec(
+            "UPDATE user_copies SET consumed = ? WHERE catalog_item_id = ?;",
+            [val, int(item_id)],
+        )
+    else:
+        turso_exec(
+            "INSERT INTO user_copies (catalog_item_id, status, consumed) VALUES (?, 'Wishlisted', ?);",
+            [int(item_id), val],
+        )
+    return {"ok": True, "id": item_id, "kind": "Book", "read": is_read, "status": "Read" if is_read else "Unread"}
+
