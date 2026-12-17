@@ -594,12 +594,10 @@ def printable_checklist(
   td.m {{ font-family: monospace; font-size: 8.5pt; white-space: nowrap; }}
   .syn {{ font-size: 8.5pt; color: #334155; margin-top: 3px; }}
   @media print {{ .bar {{ display: none; }} }}
-</style>  <link rel="stylesheet" href="/static/lcars_web.css?v=3" />
-</head><body>
+</style></head><body>
   <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
   <h1>CollecTrek Checklist</h1>
   {''.join(blocks)}
-  <script src="/static/lcars_web.js?v=3"></script>
 </body></html>"""
 
 
@@ -658,6 +656,7 @@ def index():
     .field { margin-bottom: 8px; }
     .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
   </style>
+  <link rel="stylesheet" href="/static/lcars_web.css?v=4" />
 </head>
 <body>
   <header>
@@ -1289,6 +1288,7 @@ def index():
     loadFilters();
     loadItems();
   </script>
+  <script src="/static/lcars_web.js?v=4"></script>
 </body>
 </html>"""
 
