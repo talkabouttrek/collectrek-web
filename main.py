@@ -1435,6 +1435,17 @@ function renderReadCheckbox(id, kind, isRead) {
 }
 </script>
 
+
+<script>
+function formatSuggestBadge(r) {
+  if (r && r.kind === 'Short Story') {
+    const src = r.source_book ? ` ? ${r.source_book}` : '';
+    return `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:#2b3a55;color:#ffd27d;">Story${src}</span>`;
+  }
+  return '';
+}
+</script>
+
 </body>
 </html>"""
 

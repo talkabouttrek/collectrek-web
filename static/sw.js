@@ -1,4 +1,4 @@
-const CACHE_NAME = 'collectrek-v20261217-readcheck';
+const CACHE_NAME = 'collectrek-v20261217-badge';
 const ASSETS = ['/static/manifest.json'];
 
 self.addEventListener('install', (event) => {
