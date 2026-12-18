@@ -1,4 +1,4 @@
-const CACHE_NAME = 'collectrek-v20261217-mobile-read';
+const CACHE_NAME = 'collectrek-v20261218-v5';
 const ASSETS = ['/static/manifest.json'];
 
 self.addEventListener('install', (event) => {

@@ -344,14 +344,14 @@ def suggest_items(q: str = ""):
         return {"query": term_raw, "count": 0, "results": []}
     term = f"%{term_raw}%"
     where_parts = [
-        f'COALESCE("{COLS["title"]}", "") LIKE ?',
-        f'COALESCE("{COLS["creator"]}", "") LIKE ?',
-        f'COALESCE("{COLS["series"]}", "") LIKE ?',
-        f'COALESCE("{COLS["notes"]}", "") LIKE ?',
+        f'COALESCE("{COLS["title"]}", '') LIKE ?',
+        f'COALESCE("{COLS["creator"]}", '') LIKE ?',
+        f'COALESCE("{COLS["series"]}", '') LIKE ?',
+        f'COALESCE("{COLS["notes"]}", '') LIKE ?',
     ]
     params = [term, term, term, term]
     if COLS.get("description"):
-        where_parts.append(f'COALESCE("{COLS["description"]}", "") LIKE ?')
+        where_parts.append(f'COALESCE("{COLS["description"]}", '') LIKE ?')
         params.append(term)
     where_sql = " OR ".join(where_parts)
     desc_sel = f'"{COLS["description"]}" AS description' if COLS.get("description") else "'' AS description"
@@ -368,9 +368,9 @@ def suggest_items(q: str = ""):
         WHERE {where_sql}
         ORDER BY
             CASE
-                WHEN COALESCE("{COLS["title"]}", "") LIKE ? THEN 1
-                WHEN COALESCE("{COLS["series"]}", "") LIKE ? THEN 2
-                WHEN COALESCE("{COLS["creator"]}", "") LIKE ? THEN 3
+                WHEN COALESCE("{COLS["title"]}", '') LIKE ? THEN 1
+                WHEN COALESCE("{COLS["series"]}", '') LIKE ? THEN 2
+                WHEN COALESCE("{COLS["creator"]}", '') LIKE ? THEN 3
                 ELSE 4
             END,
             "{COLS["title"]}" ASC
@@ -730,7 +730,7 @@ def index():
     .field { margin-bottom: 8px; }
     .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
   </style>
-  <link rel="stylesheet" href="/static/lcars_web.css?v=4" />
+  <link rel="stylesheet" href="/static/lcars_web.css?v=5" />
 </head>
 <body>
   <header>
@@ -1370,7 +1370,7 @@ def index():
     loadFilters();
     loadItems();
   </script>
-  <script src="/static/lcars_web.js?v=4"></script>
+  <script src="/static/lcars_web.js?v=5"></script>
 <script>
 async function quickSuggest(kw) {
   const inp = document.getElementById('searchInput');
