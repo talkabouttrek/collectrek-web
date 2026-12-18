@@ -1,11 +1,17 @@
-﻿/* LCARS Web Telemetry & Audio Subsystem */
+/* LCARS Web Telemetry & Audio Subsystem */
 #lcars-quick-dock {
-  position: fixed;
-  right: 14px;
-  bottom: 16px;
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.92);
+  border-bottom: 1px solid #222;
   z-index: 9990;
 }
 .lcars-dock-btn {

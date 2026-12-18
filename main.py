@@ -730,7 +730,7 @@ def index():
     .field { margin-bottom: 8px; }
     .field label { display: block; font-size: 0.78rem; color: #B8B2A6; margin-bottom: 3px; font-weight: 700; }
   </style>
-  <link rel="stylesheet" href="/static/lcars_web.css?v=5" />
+  <link rel="stylesheet" href="/static/lcars_web.css?v=6" />
 </head>
 <body>
   <header>
@@ -749,15 +749,8 @@ def index():
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
       <button class="green" onclick="openAddModal()">+ Add</button>
     </div>
-    <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
-    <div id="suggestChips" style="display:flex;gap:6px;overflow-x:auto;padding:4px 0 2px;">
-      <button type="button" onclick="quickSuggest('Spock')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Spock</button>
-      <button type="button" onclick="quickSuggest('TOS')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">TOS</button>
-      <button type="button" onclick="quickSuggest('Time Travel')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Time Travel</button>
-      <button type="button" onclick="quickSuggest('Borg')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Borg</button>
-      <button type="button" onclick="quickSuggest('Q')" style="flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:999px;">Q</button>
-    </div>
-    <div id="suggestBox" style="display:none;margin-top:4px;padding:6px 8px;border:1px solid #334;border-radius:8px;background:#111622;font-size:13px;"></div>
+    <input id="searchInput" type="search" placeholder="Search ID, title, author, series, sub-series, ISBN..." oninput="debouncedLoad()">
+
     <div class="row filters">
       <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
       <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
@@ -1370,7 +1363,7 @@ def index():
     loadFilters();
     loadItems();
   </script>
-  <script src="/static/lcars_web.js?v=5"></script>
+  <script src="/static/lcars_web.js?v=6"></script>
 <script>
 async function quickSuggest(kw) {
   const inp = document.getElementById('searchInput');
