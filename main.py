@@ -4595,7 +4595,7 @@ function formatSuggestBadge(r) {
 <div id="commOverlay">
   <div id="commCard">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-      <div style="color:#ff9900; font-weight:900; font-size:16px; letter-spacing:1px;">LCARS COMMENDATIONS</div>
+      <div style="color:#ff9900; font-weight:900; font-size:16px; letter-spacing:1px;">LCARS LOGS</div>
       <button onclick="closeCommendations()" style="background:#cc6666; color:#000; border:none; border-radius:10px; padding:6px 12px; font-weight:900; cursor:pointer;">CLOSE</button>
     </div>
 
@@ -4635,7 +4635,7 @@ function formatSuggestBadge(r) {
     const btn = document.createElement('button');
     btn.id = 'commFab';
     btn.type = 'button';
-    btn.textContent = 'COMMENDATIONS';
+    btn.textContent = 'LOGS';
     btn.onclick = openCommendations;
 
     // Find the existing ADD button in the main header
@@ -4653,21 +4653,31 @@ function formatSuggestBadge(r) {
       row.style.overflowX = 'auto';
       row.style.webkitOverflowScrolling = 'touch';
 
-      // Match the exact class, size, font, color, and border style of the ADD button
+      // Match the exact class & visual style of ADD, with clean mobile-friendly sizing
       btn.className = addBtn.className || '';
       const cs = window.getComputedStyle(addBtn);
       btn.style.backgroundColor = cs.backgroundColor;
       btn.style.color = cs.color;
-      btn.style.fontSize = cs.fontSize;
-      btn.style.fontWeight = cs.fontWeight;
       btn.style.fontFamily = cs.fontFamily;
-      btn.style.padding = cs.padding;
+      btn.style.fontWeight = cs.fontWeight;
       btn.style.borderRadius = cs.borderRadius;
       btn.style.border = cs.border;
       btn.style.height = cs.height;
       btn.style.lineHeight = cs.lineHeight;
       btn.style.letterSpacing = cs.letterSpacing;
-      btn.textContent = 'COMMENDATIONS';
+      btn.style.fontSize = cs.fontSize;
+      btn.style.padding = cs.padding;
+      btn.style.whiteSpace = 'nowrap';
+      btn.style.flex = '0 0 auto';
+      btn.textContent = 'LOGS';
+
+      // Ensure sibling buttons in the row also stay crisp and don't shrink awkwardly
+      Array.from(row.children).forEach(ch => {
+        if (ch.tagName === 'BUTTON' || ch.tagName === 'A') {
+          ch.style.flex = '0 0 auto';
+          ch.style.whiteSpace = 'nowrap';
+        }
+      });
 
       row.insertBefore(btn, addBtn.nextSibling);
     } else {
