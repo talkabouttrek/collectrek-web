@@ -2042,10 +2042,11 @@ def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str 
         """
         SELECT
             ci.id,
-            COALESCE(ci.series, '') AS series,
-            COALESCE(ci.subseries, '') AS subseries,
-            COALESCE(ci.author, '') AS author,
+            COALESCE(ci.series_era, '') AS series_era,
+            COALESCE(ci.sub_category, '') AS sub_category,
+            COALESCE(ci.creator, '') AS creator,
             COALESCE(ci.pub_date, '') AS pub_date,
+            COALESCE(ci.release_year, '') AS release_year,
             MAX(CASE WHEN LOWER(COALESCE(uc.status, '')) IN ('owned', 'have', 'collected') THEN 1 ELSE 0 END) AS is_owned,
             MAX(CASE WHEN uc.consumed IN (1, '1', 'Read', 'Yes', 'true', 'True') THEN 1 ELSE 0 END) AS is_read
         FROM catalog_items ci
@@ -2054,21 +2055,22 @@ def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str 
         """
     )
 
-    def extract_decade(raw_date):
-        m = re.search(r"\b(19[6-9]\d|20[0-2]\d)\b", str(raw_date or ""))
-        if not m:
-            return "Unknown"
-        yr = int(m.group(1))
-        return f"{(yr // 10) * 10}s"
+    def extract_decade(raw_date, raw_year):
+        for val in (raw_year, raw_date):
+            mm = re.search(r"\b(19[6-9]\d|20[0-2]\d)\b", str(val or ""))
+            if mm:
+                yr = int(mm.group(1))
+                return f"{(yr // 10) * 10}s"
+        return "Unknown"
 
     buckets = {}
     for r in rows_data:
-        # Handle either dict rows or tuple/list rows from turso_exec
         if isinstance(r, dict):
-            series = str(r.get("series") or "").strip() or "Unclassified"
-            subseries = str(r.get("subseries") or "").strip() or "Standalone"
-            author = str(r.get("author") or "").strip() or "Unknown"
+            series = str(r.get("series_era") or "").strip() or "Unclassified"
+            subseries = str(r.get("sub_category") or "").strip() or "Standalone"
+            author = str(r.get("creator") or "").strip() or "Unknown"
             pub_date = r.get("pub_date")
+            release_year = r.get("release_year")
             owned = int(r.get("is_owned") or 0)
             read = int(r.get("is_read") or 0)
         else:
@@ -2076,22 +2078,23 @@ def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str 
             subseries = str(r[2] or "").strip() or "Standalone"
             author = str(r[3] or "").strip() or "Unknown"
             pub_date = r[4]
-            owned = int(r[5] or 0)
-            read = int(r[6] or 0)
+            release_year = r[5]
+            owned = int(r[6] or 0)
+            read = int(r[7] or 0)
 
         if scope == "SERIES":
             key = series
         elif scope == "SUBSERIES":
             key = subseries
         elif scope == "DECADE":
-            key = extract_decade(pub_date)
+            key = extract_decade(pub_date, release_year)
         elif scope == "AUTHORS":
             key = author
         else:
             key = "All Catalog Titles"
 
         if key not in buckets:
-            buckets[key] = [0, 0]  # [count, total]
+            buckets[key] = [0, 0]
         buckets[key][1] += 1
         if mode == "READ":
             buckets[key][0] += read
