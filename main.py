@@ -4525,18 +4525,48 @@ function formatSuggestBadge(r) {
     max-width: 680px; margin: 0 auto; background: #0b0e14;
     border: 2px solid #ff9966; border-radius: 16px; padding: 12px;
   }
+  .comm-section-lbl {
+    font-size: 10px; font-weight: 800; letter-spacing: 1px;
+    color: #99aacc; margin: 4px 0 4px 2px; text-transform: uppercase;
+  }
+  /* Primary Mode Row: noticeably larger & bolder */
+  .comm-mode-row {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px; margin-bottom: 10px;
+  }
+  .comm-mode-pill {
+    min-height: 46px; background: #1f2a40; color: #ffcc99;
+    border: 2px solid #446699; border-radius: 12px;
+    padding: 10px 8px; font-weight: 900; font-size: 13px; letter-spacing: 1px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .comm-mode-pill.active {
+    background: #ff9900; color: #000; border-color: #ffcc66;
+    box-shadow: 0 0 12px rgba(255,153,0,0.45);
+  }
+  /* Sub-category & Sort Rows: slightly smaller & tighter */
   .comm-row-btns {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px; margin-bottom: 8px;
+    gap: 5px; margin-bottom: 8px;
   }
   .comm-pill {
-    min-height: 38px; background: #99ccff; color: #000; border: none;
-    border-radius: 10px; padding: 8px 6px; font-weight: 900; font-size: 11px;
-    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    min-height: 33px; background: #99ccff; color: #000; border: none;
+    border-radius: 9px; padding: 6px 6px; font-weight: 800; font-size: 10.5px;
+    letter-spacing: 0.4px; cursor: pointer; -webkit-tap-highlight-color: transparent;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .comm-pill.sort { background: #cc99cc; }
   .comm-pill.active { background: #ff9900; color: #000; }
+  /* Dedicated ENGAGE replay button */
+  #commEngageBtn {
+    width: 100%; min-height: 40px; margin: 4px 0 8px 0;
+    background: linear-gradient(90deg, #ff9900, #ffcc66);
+    color: #000; border: none; border-radius: 12px;
+    font-weight: 900; font-size: 13px; letter-spacing: 1.4px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    box-shadow: 0 2px 10px rgba(255,153,0,0.35);
+  }
+  #commEngageBtn:active { transform: scale(0.98); }
   .comm-bar-wrap { margin-bottom: 10px; }
   .comm-bar-head {
     display: flex; justify-content: space-between; align-items: baseline;
@@ -4551,11 +4581,11 @@ function formatSuggestBadge(r) {
   .comm-bar-bg { background: #1e2433; border-radius: 8px; height: 14px; overflow: hidden; }
   .comm-bar-fill {
     height: 100%; width: 0%; background: linear-gradient(90deg, #ff9900, #ffcc66);
-    border-radius: 8px; transition: width 0.55s ease-out;
+    border-radius: 8px; transition: width 0.65s ease-out;
   }
   .comm-bar-fill.done { background: linear-gradient(90deg, #33cc99, #66ffcc); }
   @media (min-width: 520px) {
-    .comm-row-btns { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+    .comm-row-btns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
 </style>
 
@@ -4568,11 +4598,13 @@ function formatSuggestBadge(r) {
       <button onclick="closeCommendations()" style="background:#cc6666; color:#000; border:none; border-radius:10px; padding:6px 12px; font-weight:900; cursor:pointer;">CLOSE</button>
     </div>
 
-    <div class="comm-row-btns">
-      <button class="comm-pill active" id="cModeCollected" onclick="setCommMode('COLLECTED')">COLLECTED</button>
-      <button class="comm-pill" id="cModeRead" onclick="setCommMode('READ')">READ</button>
+    <div class="comm-section-lbl">Tracking Mode</div>
+    <div class="comm-mode-row">
+      <button class="comm-mode-pill active" id="cModeCollected" onclick="setCommMode('COLLECTED')">COLLECTED</button>
+      <button class="comm-mode-pill" id="cModeRead" onclick="setCommMode('READ')">READ</button>
     </div>
 
+    <div class="comm-section-lbl">Breakdown</div>
     <div class="comm-row-btns">
       <button class="comm-pill active" data-scope="SERIES" onclick="setCommScope('SERIES')">SERIES</button>
       <button class="comm-pill" data-scope="SUBSERIES" onclick="setCommScope('SUBSERIES')">SUB-SERIES</button>
@@ -4580,6 +4612,7 @@ function formatSuggestBadge(r) {
       <button class="comm-pill" data-scope="AUTHORS" onclick="setCommScope('AUTHORS')">AUTHORS</button>
     </div>
 
+    <div class="comm-section-lbl">Sort Sequence</div>
     <div class="comm-row-btns">
       <button class="comm-pill sort active" data-sort="pct" onclick="setCommSort('pct')">HIGHEST %</button>
       <button class="comm-pill sort" data-sort="remaining" onclick="setCommSort('remaining')">1-3 LEFT</button>
@@ -4587,7 +4620,9 @@ function formatSuggestBadge(r) {
       <button class="comm-pill sort" data-sort="alpha" onclick="setCommSort('alpha')">A-Z</button>
     </div>
 
-    <div id="commSummary" style="font-size:12px; color:#ffcc99; font-weight:700; margin:6px 0 10px 0;">Loading...</div>
+    <button id="commEngageBtn" onclick="engageCommendationBars()">ENGAGE</button>
+
+    <div id="commSummary" style="font-size:12px; color:#ffcc99; font-weight:700; margin:4px 0 10px 0;">Loading...</div>
     <div id="commBars"></div>
   </div>
 </div>
@@ -4622,6 +4657,28 @@ function formatSuggestBadge(r) {
     });
     loadCommendations();
   }
+  function engageCommendationBars() {
+    const box = document.getElementById('commBars');
+    if (!box) return;
+    const bars = Array.from(box.querySelectorAll('.comm-bar-fill'));
+    if (!bars.length) {
+      loadCommendations();
+      return;
+    }
+    // Reset all bars to 0% instantly
+    bars.forEach(el => {
+      el.style.transition = 'none';
+      el.style.width = '0%';
+    });
+    // Force reflow, then animate them filling with a crisp stagger
+    void box.offsetWidth;
+    bars.forEach((el, idx) => {
+      el.style.transition = 'width 0.65s ease-out';
+      setTimeout(() => {
+        el.style.width = el.getAttribute('data-target') || '0%';
+      }, Math.min(idx * 22, 320));
+    });
+  }
   async function loadCommendations() {
     const box = document.getElementById('commBars');
     const sum = document.getElementById('commSummary');
@@ -4630,6 +4687,7 @@ function formatSuggestBadge(r) {
     try {
       const q = new URLSearchParams(_commState).toString();
       const res = await fetch('/api/commendations?' + q);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       sum.textContent = `${data.mode} TOTAL: ${data.total_done} / ${data.total_all} (${data.overall_pct}%)`;
       const html = (data.items || []).map(it => {
@@ -4646,11 +4704,7 @@ function formatSuggestBadge(r) {
           </div>`;
       }).join('');
       box.innerHTML = html || '<div style="color:#999;">No records found.</div>';
-      requestAnimationFrame(() => {
-        box.querySelectorAll('.comm-bar-fill').forEach(el => {
-          el.style.width = el.getAttribute('data-target');
-        });
-      });
+      requestAnimationFrame(() => engageCommendationBars());
     } catch (e) {
       sum.textContent = 'Error loading commendations.';
     }
