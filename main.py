@@ -4501,35 +4501,59 @@ function formatSuggestBadge(r) {
 <!-- === LCARS COMMENDATIONS OVERLAY === -->
 <style>
   #commFab {
-    position: fixed; right: 14px; bottom: 72px; z-index: 950;
+    position: fixed;
+    right: 12px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    z-index: 950;
     background: #ff9900; color: #000; border: none; border-radius: 18px;
-    padding: 10px 14px; font-weight: 900; font-size: 12px; letter-spacing: 0.6px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.6); cursor: pointer;
+    padding: 11px 16px; font-weight: 900; font-size: 12px; letter-spacing: 0.6px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.65); cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
   #commOverlay {
     display: none; position: fixed; inset: 0; z-index: 1200;
-    background: rgba(0,0,0,0.92); color: #f5f2eb; padding: 14px; overflow-y: auto;
+    height: 100dvh;
+    background: rgba(0,0,0,0.95); color: #f5f2eb;
+    padding: 10px 10px calc(24px + env(safe-area-inset-bottom, 0px)) 10px;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
     font-family: system-ui, -apple-system, sans-serif;
   }
   #commCard {
     max-width: 680px; margin: 0 auto; background: #0b0e14;
-    border: 2px solid #ff9966; border-radius: 16px; padding: 14px;
+    border: 2px solid #ff9966; border-radius: 16px; padding: 12px;
   }
-  .comm-row-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .comm-row-btns {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px; margin-bottom: 8px;
+  }
   .comm-pill {
-    flex: 1 1 auto; min-width: 72px; background: #99ccff; color: #000; border: none;
-    border-radius: 10px; padding: 7px 10px; font-weight: 900; font-size: 11px; cursor: pointer;
+    min-height: 38px; background: #99ccff; color: #000; border: none;
+    border-radius: 10px; padding: 8px 6px; font-weight: 900; font-size: 11px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .comm-pill.sort { background: #cc99cc; }
   .comm-pill.active { background: #ff9900; color: #000; }
-  .comm-bar-wrap { margin-bottom: 9px; }
-  .comm-bar-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 3px; }
+  .comm-bar-wrap { margin-bottom: 10px; }
+  .comm-bar-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 8px; font-size: 12px; font-weight: 700; margin-bottom: 4px;
+  }
+  .comm-bar-head span:first-child {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1;
+  }
+  .comm-bar-head span:last-child {
+    flex-shrink: 0; color: #ffcc99; font-variant-numeric: tabular-nums;
+  }
   .comm-bar-bg { background: #1e2433; border-radius: 8px; height: 14px; overflow: hidden; }
   .comm-bar-fill {
     height: 100%; width: 0%; background: linear-gradient(90deg, #ff9900, #ffcc66);
     border-radius: 8px; transition: width 0.55s ease-out;
   }
   .comm-bar-fill.done { background: linear-gradient(90deg, #33cc99, #66ffcc); }
+  @media (min-width: 520px) {
+    .comm-row-btns { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  }
 </style>
 
 <button id="commFab" onclick="openCommendations()">COMMENDATIONS</button>
