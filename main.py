@@ -4504,13 +4504,10 @@ function formatSuggestBadge(r) {
 <!-- === LCARS COMMENDATIONS OVERLAY === -->
 <style>
   #commFab {
-    position: fixed;
-    right: 12px;
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
-    z-index: 950;
-    background: #ff9900; color: #000; border: none; border-radius: 18px;
-    padding: 11px 16px; font-weight: 900; font-size: 12px; letter-spacing: 0.6px;
-    box-shadow: 0 4px 14px rgba(0,0,0,0.65); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #ff9900; color: #000; border: none; border-radius: 12px;
+    padding: 7px 12px; font-weight: 900; font-size: 11px; letter-spacing: 0.6px;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
     -webkit-tap-highlight-color: transparent;
   }
   #commOverlay {
@@ -4589,7 +4586,6 @@ function formatSuggestBadge(r) {
   }
 </style>
 
-<button id="commFab" onclick="openCommendations()">COMMENDATIONS</button>
 
 <div id="commOverlay">
   <div id="commCard">
@@ -4629,6 +4625,33 @@ function formatSuggestBadge(r) {
 
 <script>
   let _commState = { mode: 'COLLECTED', scope: 'SERIES', sort: 'pct' };
+  function mountCommButtonInHeader() {
+    if (document.getElementById('commFab')) return;
+    const btn = document.createElement('button');
+    btn.id = 'commFab';
+    btn.type = 'button';
+    btn.textContent = 'COMMENDATIONS';
+    btn.onclick = openCommendations;
+
+    // Find the existing ADD button in the main header
+    const candidates = Array.from(document.querySelectorAll('header button, nav button, button, a'));
+    const addBtn = candidates.find(el => {
+      const t = (el.textContent || '').trim().toUpperCase();
+      return t === 'ADD' || t === '+ ADD' || t === 'ADD BOOK' || t === '+';
+    });
+    if (addBtn && addBtn.parentNode) {
+      addBtn.parentNode.insertBefore(btn, addBtn.nextSibling);
+    } else {
+      const hdr = document.querySelector('header') || document.body;
+      hdr.appendChild(btn);
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountCommButtonInHeader);
+  } else {
+    mountCommButtonInHeader();
+  }
+
 
   function openCommendations() {
     document.getElementById('commOverlay').style.display = 'block';
@@ -4704,7 +4727,7 @@ function formatSuggestBadge(r) {
           </div>`;
       }).join('');
       box.innerHTML = html || '<div style="color:#999;">No records found.</div>';
-      requestAnimationFrame(() => engageCommendationBars());
+      sum.textContent = `${data.mode} TOTAL: ${data.total_done} / ${data.total_all} (${data.overall_pct}%) ? PRESS ENGAGE`;
     } catch (e) {
       sum.textContent = 'Error loading commendations.';
     }
