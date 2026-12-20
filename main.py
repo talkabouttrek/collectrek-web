@@ -4630,6 +4630,161 @@ function formatSuggestBadge(r) {
   }
 </script>
 
+
+<!-- === UPGRADED SUGGEST A BOOK v2 DECK === -->
+<style>
+  #suggestDeckV2 {
+    margin: 10px 0 8px 0; padding: 10px 12px;
+    background: #0d121d; border: 1.5px solid #ff9966; border-radius: 14px;
+  }
+  .sug-v2-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+  }
+  .sug-v2-title {
+    color: #ff9900; font-weight: 900; font-size: 12px; letter-spacing: 0.8px;
+  }
+  .sug-v2-actions { display: flex; gap: 6px; align-items: center; }
+  .sug-v2-btn {
+    background: #cc99cc; color: #000; border: none; border-radius: 10px;
+    padding: 5px 10px; font-weight: 900; font-size: 11px; cursor: pointer;
+  }
+  .sug-v2-btn.active { background: #33cc99; color: #000; }
+  .sug-v2-btn.surprise { background: #ff9900; color: #000; }
+  .sug-v2-label {
+    color: #ffcc99; font-size: 10px; font-weight: 800; letter-spacing: 0.7px;
+    margin: 6px 0 4px 0;
+  }
+  .sug-v2-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .sug-v2-chip {
+    background: #1b2436; color: #99ccff; border: 1px solid #446699;
+    border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+    cursor: pointer;
+  }
+  .sug-v2-chip.theme { color: #ffcc99; border-color: #996633; }
+  .sug-v2-chip:active, .sug-v2-chip.active {
+    background: #ff9900; color: #000; border-color: #ff9900;
+  }
+</style>
+
+<script>
+(function initSuggestDeckV2() {
+  const SERIES_CHIPS = [
+    "TOS", "TNG", "DS9", "VOY", "ENT", "SNW", "PIC", "LD",
+    "Vanguard", "New Frontier", "SCE"
+  ];
+  const THEME_CHIPS = [
+    "Spock", "Data", "Borg", "Q", "Klingon", "Time Travel",
+    "Mirror Universe", "Dominion", "Section 31", "Ferengi", "Vulcan"
+  ];
+  let unreadOnly = false;
+
+  function buildDeck() {
+    const box = document.getElementById('suggestBox');
+    if (!box || document.getElementById('suggestDeckV2')) return;
+
+    // Hide the old basic suggestChips row if present
+    const oldChips = document.getElementById('suggestChips');
+    if (oldChips) oldChips.style.display = 'none';
+
+    const deck = document.createElement('div');
+    deck.id = 'suggestDeckV2';
+
+    const head = document.createElement('div');
+    head.className = 'sug-v2-head';
+    head.innerHTML = `<span class="sug-v2-title">SUGGEST A BOOK ? QUICK FILTERS</span>`;
+
+    const actions = document.createElement('div');
+    actions.className = 'sug-v2-actions';
+
+    const unreadBtn = document.createElement('button');
+    unreadBtn.className = 'sug-v2-btn';
+    unreadBtn.id = 'sugV2UnreadBtn';
+    unreadBtn.textContent = 'UNREAD ONLY: OFF';
+    unreadBtn.onclick = () => {
+      unreadOnly = !unreadOnly;
+      unreadBtn.classList.toggle('active', unreadOnly);
+      unreadBtn.textContent = unreadOnly ? 'UNREAD ONLY: ON' : 'UNREAD ONLY: OFF';
+      filterRenderedCards();
+    };
+
+    const surpriseBtn = document.createElement('button');
+    surpriseBtn.className = 'sug-v2-btn surprise';
+    surpriseBtn.textContent = 'SURPRISE ME';
+    surpriseBtn.onclick = () => {
+      const pool = SERIES_CHIPS.concat(THEME_CHIPS);
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      triggerChip(pick);
+    };
+
+    actions.appendChild(unreadBtn);
+    actions.appendChild(surpriseBtn);
+    head.appendChild(actions);
+    deck.appendChild(head);
+
+    function addGroup(title, list, extraClass) {
+      const lbl = document.createElement('div');
+      lbl.className = 'sug-v2-label';
+      lbl.textContent = title;
+      deck.appendChild(lbl);
+
+      const row = document.createElement('div');
+      row.className = 'sug-v2-chips';
+      list.forEach(term => {
+        const b = document.createElement('button');
+        b.className = 'sug-v2-chip' + (extraClass ? ' ' + extraClass : '');
+        b.setAttribute('data-term', term);
+        b.textContent = term;
+        b.onclick = () => triggerChip(term);
+        row.appendChild(b);
+      });
+      deck.appendChild(row);
+    }
+
+    addGroup('SERIES & IMPRINTS', SERIES_CHIPS, '');
+    addGroup('CHARACTERS & THEMES', THEME_CHIPS, 'theme');
+
+    box.parentNode.insertBefore(deck, box);
+  }
+
+  function triggerChip(term) {
+    document.querySelectorAll('#suggestDeckV2 .sug-v2-chip').forEach(el => {
+      el.classList.toggle('active', el.getAttribute('data-term') === term);
+    });
+    if (typeof window.quickSuggest === 'function') {
+      window.quickSuggest(term);
+      setTimeout(filterRenderedCards, 450);
+    }
+  }
+
+  function filterRenderedCards() {
+    const box = document.getElementById('suggestBox');
+    if (!box) return;
+    box.querySelectorAll('[data-read], .suggest-item, .book-card, li').forEach(el => {
+      if (!unreadOnly) {
+        el.style.display = '';
+        return;
+      }
+      const txt = (el.textContent || '').toLowerCase();
+      const readAttr = el.getAttribute('data-read');
+      const isRead = readAttr === '1' || readAttr === 'true' || /\bmark unread\b|\bread\b/.test(txt);
+      // Only hide cards that explicitly indicate Read (never hide Unread)
+      if (isRead && !/\bunread\b/.test(txt)) {
+        el.style.display = 'none';
+      } else {
+        el.style.display = '';
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', buildDeck);
+  } else {
+    buildDeck();
+  }
+})();
+</script>
+
 </body>
 
 
