@@ -4505,10 +4505,10 @@ function formatSuggestBadge(r) {
 <style>
   #commFab {
     display: inline-flex; align-items: center; justify-content: center;
-    background: #ff9900; color: #000; border: none; border-radius: 12px;
-    padding: 7px 12px; font-weight: 900; font-size: 11px; letter-spacing: 0.6px;
-    cursor: pointer; white-space: nowrap; flex-shrink: 0;
-    -webkit-tap-highlight-color: transparent;
+    background: #ff9900; color: #000; border: none; border-radius: 10px;
+    padding: 5px 8px; font-weight: 900; font-size: 10px; letter-spacing: 0.4px;
+    cursor: pointer; white-space: nowrap; flex: 0 0 auto; height: auto;
+    margin-left: 4px; -webkit-tap-highlight-color: transparent;
   }
   #commOverlay {
     display: none; position: fixed; inset: 0; z-index: 1200;
@@ -4647,7 +4647,18 @@ function formatSuggestBadge(r) {
       return t === 'ADD' || t === '+ ADD' || t === 'ADD BOOK' || t === '+';
     });
     if (addBtn && addBtn.parentNode) {
-      addBtn.parentNode.insertBefore(btn, addBtn.nextSibling);
+      const row = addBtn.parentNode;
+      row.style.display = 'flex';
+      row.style.flexWrap = 'nowrap';
+      row.style.alignItems = 'center';
+      row.style.gap = '4px';
+      row.style.overflowX = 'auto';
+      row.style.webkitOverflowScrolling = 'touch';
+      // Compact label on narrow phones so it fits beside ADD cleanly
+      if (window.innerWidth <= 420) {
+        btn.textContent = 'AWARDS';
+      }
+      row.insertBefore(btn, addBtn.nextSibling);
     } else {
       const hdr = document.querySelector('header') || document.body;
       hdr.appendChild(btn);
