@@ -4565,6 +4565,13 @@ function formatSuggestBadge(r) {
   }
   #commEngageBtn:active { transform: scale(0.98); }
   .comm-bar-wrap { margin-bottom: 10px; }
+  .comm-bar-wrap.clickable {
+    cursor: pointer; padding: 6px 8px; margin: 0 -8px 8px -8px;
+    border-radius: 10px; transition: background 0.15s ease;
+  }
+  .comm-bar-wrap.clickable:active, .comm-bar-wrap.clickable:hover {
+    background: rgba(255, 153, 0, 0.14);
+  }
   .comm-bar-head {
     display: flex; justify-content: space-between; align-items: baseline;
     gap: 8px; font-size: 12px; font-weight: 700; margin-bottom: 4px;
@@ -4702,6 +4709,43 @@ function formatSuggestBadge(r) {
       }, Math.min(idx * 22, 320));
     });
   }
+  function jumpFromCommendation(rawLabel, scope) {
+    const label = String(rawLabel || '').trim();
+    if (!label || label === 'Unclassified' || label === 'Unknown' || label === 'Standalone' || label === 'All Catalog Titles') {
+      return;
+    }
+    closeCommendations();
+
+    // Try dedicated series/author filter dropdowns first if present
+    const targetId = scope === 'SERIES' ? 'seriesFilter'
+                   : scope === 'AUTHORS' ? 'authorFilter'
+                   : null;
+    if (targetId) {
+      const sel = document.getElementById(targetId);
+      if (sel) {
+        const match = Array.from(sel.options).find(o => o.value.toLowerCase() === label.toLowerCase() || o.text.toLowerCase() === label.toLowerCase());
+        if (match) {
+          sel.value = match.value;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          if (typeof loadItems === 'function') loadItems();
+          return;
+        }
+      }
+    }
+
+    // Fallback: populate the main search input and trigger search
+    const searchEl = document.querySelector('#searchInput, #q, input[type="search"], input[placeholder*="Search" i]');
+    if (searchEl) {
+      const qVal = scope === 'DECADE' ? label.replace(/s$/i, '').slice(0, 3) : label;
+      searchEl.value = qVal;
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      searchEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+      if (typeof loadItems === 'function') loadItems();
+      else if (typeof applyFilters === 'function') applyFilters();
+      else if (typeof doSearch === 'function') doSearch();
+    }
+  }
+
   async function loadCommendations() {
     const box = document.getElementById('commBars');
     const sum = document.getElementById('commSummary');
@@ -4716,7 +4760,7 @@ function formatSuggestBadge(r) {
       const html = (data.items || []).map(it => {
         const cls = it.pct >= 100 ? 'comm-bar-fill done' : 'comm-bar-fill';
         return `
-          <div class="comm-bar-wrap">
+          <div class="comm-bar-wrap clickable" onclick="jumpFromCommendation(this.getAttribute('data-label'), this.getAttribute('data-scope'))" data-label="${String(it.label).replace(/"/g, '&quot;')}" data-scope="${_commState.scope}">
             <div class="comm-bar-head">
               <span>${it.label}</span>
               <span>${it.done}/${it.total} (${it.pct}%)</span>
