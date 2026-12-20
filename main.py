@@ -4504,11 +4504,9 @@ function formatSuggestBadge(r) {
 <!-- === LCARS COMMENDATIONS OVERLAY === -->
 <style>
   #commFab {
-    display: inline-flex; align-items: center; justify-content: center;
-    background: #ff9900; color: #000; border: none; border-radius: 10px;
-    padding: 5px 8px; font-weight: 900; font-size: 10px; letter-spacing: 0.4px;
-    cursor: pointer; white-space: nowrap; flex: 0 0 auto; height: auto;
-    margin-left: 4px; -webkit-tap-highlight-color: transparent;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    -webkit-tap-highlight-color: transparent;
   }
   #commOverlay {
     display: none; position: fixed; inset: 0; z-index: 1200;
@@ -4654,10 +4652,23 @@ function formatSuggestBadge(r) {
       row.style.gap = '4px';
       row.style.overflowX = 'auto';
       row.style.webkitOverflowScrolling = 'touch';
-      // Compact label on narrow phones so it fits beside ADD cleanly
-      if (window.innerWidth <= 420) {
-        btn.textContent = 'AWARDS';
-      }
+
+      // Match the exact class, size, font, color, and border style of the ADD button
+      btn.className = addBtn.className || '';
+      const cs = window.getComputedStyle(addBtn);
+      btn.style.backgroundColor = cs.backgroundColor;
+      btn.style.color = cs.color;
+      btn.style.fontSize = cs.fontSize;
+      btn.style.fontWeight = cs.fontWeight;
+      btn.style.fontFamily = cs.fontFamily;
+      btn.style.padding = cs.padding;
+      btn.style.borderRadius = cs.borderRadius;
+      btn.style.border = cs.border;
+      btn.style.height = cs.height;
+      btn.style.lineHeight = cs.lineHeight;
+      btn.style.letterSpacing = cs.letterSpacing;
+      btn.textContent = 'COMMENDATIONS';
+
       row.insertBefore(btn, addBtn.nextSibling);
     } else {
       const hdr = document.querySelector('header') || document.body;
