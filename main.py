@@ -2299,7 +2299,7 @@ def index():
       <button class="blue" onclick="openScanner()">Scan ISBN</button>
 
 
-      <button id="pinBtn" onclick="promptPin()">Unlock Edit</button>
+      
 
 
     </div>
