@@ -1292,82 +1292,8 @@ def get_single_item(item_id: str):
 
 
 def update_item_status(item_id: str, body: StatusUpdate):
-
-
-    if body.pin.strip() != ADMIN_PIN:
-
-
-        raise HTTPException(status_code=403, detail="Invalid PIN")
-
-
-    where_col = "rowid" if COLS["id"] == "rowid" else f'"{COLS["id"]}"'
-
-
-    sets = [f'"{COLS["status"]}" = ?']
-
-
-    params = [body.status]
-
-
-    if body.notes is not None:
-
-
-        sets.append(f'"{COLS["notes"]}" = ?')
-
-
-        params.append(body.notes)
-
-
-    if body.video_url is not None and COLS.get("video_url"):
-
-
-        sets.append(f'"{COLS["video_url"]}" = ?')
-
-
-        params.append(body.video_url.strip())
-
-
-    params.append(item_id)
-
-
-    turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
-
-
-    # Save Read / Read Date / Rank to user_copies
-    if body.consumed is not None or body.read_date is not None or body.rank_rating is not None:
-        uc_key = int(item_id) if str(item_id).isdigit() else item_id
-        uc_rows = turso_exec(
-            "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
-            [uc_key],
-        )
-        uc_sets, uc_params = [], []
-        if body.consumed is not None:
-            uc_sets.append("consumed = ?")
-            uc_params.append(int(body.consumed))
-        if body.read_date is not None:
-            uc_sets.append("read_date = ?")
-            uc_params.append(body.read_date.strip())
-        if body.rank_rating is not None:
-            uc_sets.append("rank_rating = ?")
-            uc_params.append(int(body.rank_rating))
-        if uc_rows:
-            uc_params.append(uc_rows[0]["id"])
-            turso_exec(f"UPDATE user_copies SET {', '.join(uc_sets)} WHERE id = ?;", uc_params)
-        else:
-            turso_exec(
-                "INSERT INTO user_copies (catalog_item_id, status, format_edition, consumed, read_date, rank_rating) "
-                "VALUES (?, ?, 'Paperback', ?, ?, ?);",
-                [uc_key, (body.status or "Wishlist").strip(), int(body.consumed or 0), (body.read_date or "").strip(), int(body.rank_rating or 0)],
-            )
-
-    return {"ok": True}
-
-
-
-
-
-
-
+    """Read-only public Master Catalog mode: personal tracking is stored on each user device."""
+    return {"ok": True, "local_only": True}
 
 @app.post("/api/items")
 
@@ -1375,13 +1301,7 @@ def update_item_status(item_id: str, body: StatusUpdate):
 def create_item(body: NewBookPayload):
 
 
-    if body.pin.strip() != ADMIN_PIN:
-
-
-        raise HTTPException(status_code=403, detail="Invalid PIN")
-
-
-    col_values = {
+        col_values = {
 
 
         COLS["title"]: smart_title_case(body.title.strip()),
@@ -2726,6 +2646,7 @@ def index():
 
 
     let activeBook = null;
+      activeBook = _ctApplyLocal(activeBook);
 
 
     let adminPin = localStorage.getItem('collectrek_pin') || '';
@@ -3358,7 +3279,69 @@ def index():
     return u;
   }
 
-    function openDetail(idx) {
+    
+  const _CT_LOCAL_KEY = 'collectrek_local_v1';
+  function _ctLoadLocal() {
+    try { return JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+  function _ctSaveLocal(map) {
+    try { localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(map || {})); }
+    catch (_) {}
+  }
+  function _ctKey(item) {
+    if (!item) return '';
+    return String(item.catalog_id || item.id || '').trim();
+  }
+  function _ctApplyLocal(item) {
+    if (!item) return item;
+    const k = _ctKey(item);
+    const local = _ctLoadLocal()[k];
+    if (!local) return item;
+    return Object.assign({}, item, {
+      status: local.status !== undefined ? local.status : item.status,
+      consumed: local.consumed !== undefined ? local.consumed : item.consumed,
+      read_date: local.read_date !== undefined ? local.read_date : item.read_date,
+      rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
+      notes: local.notes !== undefined ? local.notes : item.notes,
+    });
+  }
+  function _ctSetLocalEntry(item, data) {
+    const k = _ctKey(item);
+    if (!k) return;
+    const map = _ctLoadLocal();
+    map[k] = {
+      status: data.status || 'Wishlist',
+      consumed: data.consumed ? 1 : 0,
+      read_date: data.read_date || '',
+      rank_rating: Number(data.rank_rating || 0),
+      notes: data.notes || '',
+      updated_at: new Date().toISOString(),
+    };
+    _ctSaveLocal(map);
+  }
+
+  
+  async function saveDetail() {
+    if (!activeBook) return;
+    const stEl = document.getElementById('dStatus');
+    const ntEl = document.getElementById('dNotes');
+    const rcEl = document.getElementById('dReadChk');
+    const rdEl = document.getElementById('dReadDate');
+    const payload = {
+      status: stEl ? stEl.value : (activeBook.status || 'Wishlist'),
+      notes: ntEl ? ntEl.value : '',
+      consumed: (rcEl && rcEl.checked) ? 1 : 0,
+      read_date: rdEl ? rdEl.value.trim() : '',
+      rank_rating: (typeof _mobileRank === 'number') ? _mobileRank : 0,
+    };
+    _ctSetLocalEntry(activeBook, payload);
+    Object.assign(activeBook, payload);
+    if (typeof closeDetail === 'function') closeDetail();
+    if (typeof applyFilters === 'function') applyFilters();
+  }
+
+  function openDetail(idx) {
 
 
       activeBook = allItems[idx];
