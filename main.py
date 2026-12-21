@@ -4761,22 +4761,36 @@ function formatSuggestBadge(r) {
     });
     loadCommendations();
   }
+  const _engageSfx = new Audio('/static/sounds/computer_ds9_ops_button_1.mp3');
+  _engageSfx.volume = 0.25;
   function playTngChirp() {
     try {
+      _engageSfx.currentTime = 0;
+      _engageSfx.play().catch(() => {});
+    } catch (e) {}
+  }
+  function playBarPowerUp() {
+    try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = ctx.currentTime;
       const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1567.98, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.start(); osc.stop(ctx.currentTime + 0.15);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.52);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(580, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.025, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
+      osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.60);
     } catch (e) {}
   }
   function engageCommendationBars() {
     playTngChirp();
+    playBarPowerUp();
     const box = document.getElementById('commBars');
     if (!box) return;
     const bars = Array.from(box.querySelectorAll('.comm-bar-fill'));

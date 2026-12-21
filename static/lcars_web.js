@@ -217,9 +217,7 @@
     const dock = document.createElement("div");
     dock.id = "lcars-quick-dock";
     dock.innerHTML = `
-      <button class="lcars-dock-btn" id="lcars-open-telemetry">LCARS TELEMETRY</button>
-      <button class="lcars-dock-btn audio" id="lcars-open-audio">AUDIO SETTINGS</button>
-    `;
+`;
     document.body.appendChild(dock);
 
     const tel = document.createElement("div");
@@ -373,12 +371,12 @@
       drill.classList.add("open");
     }
 
-    document.getElementById("lcars-open-telemetry").onclick = () => {
+    if (document.getElementById("lcars-open-telemetry")) document.getElementById("lcars-open-telemetry").onclick = () => {
       playEvent("chirp");
       tel.classList.add("open");
       renderTelemetry();
     };
-    document.getElementById("lcars-open-audio").onclick = () => {
+    if (document.getElementById("lcars-open-audio")) document.getElementById("lcars-open-audio").onclick = () => {
       playEvent("chirp");
       renderActiveClips();
       aud.classList.add("open");
