@@ -2431,7 +2431,7 @@ def index():
       <div class="detail-head">
 
 
-        <img id="dCover" class="detail-cover" src="" alt="" style="display:none;">
+        <img referrerpolicy="no-referrer" id="dCover" class="detail-cover" src="" alt="" style="display:none;">
 
 
         <div>
@@ -2470,7 +2470,7 @@ def index():
         <a id="dTatThumbLink" href="#" target="_blank" rel="noopener" style="display:block; text-decoration:none;">
 
 
-          <img id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
+          <img referrerpolicy="no-referrer" id="dTatThumbImg" src="" alt="Talk About Trek Video Thumbnail" style="width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; border:1px solid #3A2E1E; display:block;" />
 
 
         </a>
@@ -3311,7 +3311,7 @@ def index():
       const tatEl = document.getElementById('tatWatchBtn');
       const tatUrl = (typeof getVideoUrl === 'function') ? getVideoUrl(activeBook) : ((colMap.video_url && activeBook[colMap.video_url]) ? String(activeBook[colMap.video_url]).trim() : '');
       if (tatEl) {
-        if (tatUrl && tatUrl.startsWith('http')) {
+        if (tatUrl && /^https?:\/\//i.test(tatUrl) && tatUrl.length > 12) {
           tatEl.href = tatUrl;
           tatEl.style.display = 'inline-flex';
         } else {
