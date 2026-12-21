@@ -2494,7 +2494,8 @@ def index():
         <label>Talk About Trek Video URL</label>
 
 
-        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
+        <a id="tatWatchBtn" href="#" target="_blank" rel="noopener" style="display:none; align-items:center; justify-content:center; gap:6px; margin:6px 0 8px 0; padding:9px 14px; border-radius:10px; background:linear-gradient(90deg,#cc3333,#ff5533); color:#fff; font-weight:900; font-size:12px; letter-spacing:0.6px; text-decoration:none;">&#9654; WATCH ON TALK ABOUT TREK</a>
+<input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
 
 
       </div>
@@ -3305,6 +3306,19 @@ def index():
 
 
       if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
+
+      // Talk About Trek review button
+      const tatEl = document.getElementById('tatWatchBtn');
+      const tatUrl = (typeof getVideoUrl === 'function') ? getVideoUrl(activeBook) : ((colMap.video_url && activeBook[colMap.video_url]) ? String(activeBook[colMap.video_url]).trim() : '');
+      if (tatEl) {
+        if (tatUrl && tatUrl.startsWith('http')) {
+          tatEl.href = tatUrl;
+          tatEl.style.display = 'inline-flex';
+        } else {
+          tatEl.style.display = 'none';
+        }
+      }
+
 
 
       if (colMap.publisher && activeBook[colMap.publisher]) metaParts.push(`Publisher: ${activeBook[colMap.publisher]}`);
@@ -4719,7 +4733,22 @@ function formatSuggestBadge(r) {
     });
     loadCommendations();
   }
+  function playTngChirp() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1567.98, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.15);
+    } catch (e) {}
+  }
   function engageCommendationBars() {
+    playTngChirp();
     const box = document.getElementById('commBars');
     if (!box) return;
     const bars = Array.from(box.querySelectorAll('.comm-bar-fill'));
