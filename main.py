@@ -2531,7 +2531,7 @@ def index():
         <a id="dTatWatchBtn" href="#" target="_blank" rel="noopener" style="display:block; text-align:center; margin-top:8px; background:#D99B52; color:#0B0D13; font-weight:800; padding:9px 12px; border-radius:8px; text-decoration:none; font-size:0.9rem;">
 
 
-          ? WATCH TALK ABOUT TREK
+          &#9654; WATCH TALK ABOUT TREK
 
 
         </a>
