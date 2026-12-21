@@ -2031,11 +2031,12 @@ def printable_checklist(
 
 
 @app.get("/api/commendations")
-def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str = "pct"):
+def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str = "pct", series_filter: str = ""):
     """Return Collected or Read progress breakdowns from Turso (no video_url/TAT clutter)."""
     import re
     mode = mode.upper().strip()
     scope = scope.upper().strip()
+    series_filter = (series_filter or "").strip()
     sort = sort.lower().strip()
 
     rows_data = turso_exec(
@@ -4655,6 +4656,11 @@ function formatSuggestBadge(r) {
       <button class="comm-pill" data-scope="AUTHORS" onclick="setCommScope('AUTHORS')">AUTHORS</button>
     </div>
 
+    <div id="commAuthorSeriesWrap" style="display:none; margin:2px 0 8px 0;">
+      <select id="commAuthorSeriesFilter" onchange="setCommAuthorSeries(this.value)" style="width:100%; padding:7px 10px; border-radius:9px; border:1px solid #446699; background:#121620; color:#FFCC99; font-weight:700; font-size:11.5px;">
+        <option value="">All Series (Filter Authors)</option>
+      </select>
+    </div>
     <div class="comm-section-lbl">Sort Sequence</div>
     <div class="comm-row-btns">
       <button class="comm-pill sort active" data-sort="pct" onclick="setCommSort('pct')">HIGHEST %</button>
@@ -4671,7 +4677,7 @@ function formatSuggestBadge(r) {
 </div>
 
 <script>
-  let _commState = { mode: 'COLLECTED', scope: 'SERIES', sort: 'pct' };
+  let _commState = { mode: 'COLLECTED', scope: 'SERIES', sort: 'pct', series_filter: '' };
   function mountCommButtonInHeader() {
     if (document.getElementById('commFab')) return;
     const btn = document.createElement('button');
@@ -4747,8 +4753,27 @@ function formatSuggestBadge(r) {
     document.getElementById('cModeRead').classList.toggle('active', m === 'READ');
     loadCommendations();
   }
+  function syncCommAuthorSeriesOptions() {
+    const dst = document.getElementById('commAuthorSeriesFilter');
+    const src = document.getElementById('seriesFilter');
+    if (!dst || !src || dst.options.length > 1) return;
+    Array.from(src.options).forEach(opt => {
+      const v = String(opt.value || '').trim();
+      if (!v || v === 'Read and Talked About') return;
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = v;
+      dst.appendChild(o);
+    });
+  }
+  function setCommAuthorSeries(val) {
+    _commState.series_filter = String(val || '').trim();
+    loadCommendations();
+  }
   function setCommScope(s) {
     _commState.scope = s;
+    const _asw = document.getElementById('commAuthorSeriesWrap');
+    if (_asw) { _asw.style.display = (s === 'AUTHORS') ? 'block' : 'none'; if (s === 'AUTHORS') syncCommAuthorSeriesOptions(); }
     document.querySelectorAll('#commCard [data-scope]').forEach(el => {
       el.classList.toggle('active', el.getAttribute('data-scope') === s);
     });
@@ -4818,6 +4843,10 @@ function formatSuggestBadge(r) {
       return;
     }
     closeCommendations();
+    if (scope === 'AUTHORS' && _commState.series_filter) {
+      const sf = document.getElementById('seriesFilter');
+      if (sf) sf.value = _commState.series_filter;
+    }
 
     // Try dedicated series/author filter dropdowns first if present
     const targetId = scope === 'SERIES' ? 'seriesFilter'
