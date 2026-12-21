@@ -824,6 +824,9 @@ def normalize_person_name(raw: str) -> str:
 
 
 class StatusUpdate(BaseModel):
+    consumed: Optional[int] = None
+    read_date: Optional[str] = None
+    rank_rating: Optional[int] = None
 
 
     pin: str
@@ -1329,6 +1332,33 @@ def update_item_status(item_id: str, body: StatusUpdate):
 
     turso_exec(f"UPDATE catalog_items SET {', '.join(sets)} WHERE {where_col} = ?;", params)
 
+
+    # Save Read / Read Date / Rank to user_copies
+    if body.consumed is not None or body.read_date is not None or body.rank_rating is not None:
+        uc_key = int(item_id) if str(item_id).isdigit() else item_id
+        uc_rows = turso_exec(
+            "SELECT id FROM user_copies WHERE catalog_item_id = ? LIMIT 1;",
+            [uc_key],
+        )
+        uc_sets, uc_params = [], []
+        if body.consumed is not None:
+            uc_sets.append("consumed = ?")
+            uc_params.append(int(body.consumed))
+        if body.read_date is not None:
+            uc_sets.append("read_date = ?")
+            uc_params.append(body.read_date.strip())
+        if body.rank_rating is not None:
+            uc_sets.append("rank_rating = ?")
+            uc_params.append(int(body.rank_rating))
+        if uc_rows:
+            uc_params.append(uc_rows[0]["id"])
+            turso_exec(f"UPDATE user_copies SET {', '.join(uc_sets)} WHERE id = ?;", uc_params)
+        else:
+            turso_exec(
+                "INSERT INTO user_copies (catalog_item_id, status, format_edition, consumed, read_date, rank_rating) "
+                "VALUES (?, ?, 'Paperback', ?, ?, ?);",
+                [uc_key, (body.status or "Wishlist").strip(), int(body.consumed or 0), (body.read_date or "").strip(), int(body.rank_rating or 0)],
+            )
 
     return {"ok": True}
 
@@ -3494,7 +3524,7 @@ def index():
         headers: { 'Content-Type': 'application/json' },
 
 
-        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url })
+        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url, consumed: (document.getElementById('dReadChk') && document.getElementById('dReadChk').checked) ? 1 : 0, read_date: document.getElementById('dReadDate') ? document.getElementById('dReadDate').value.trim() : '', rank_rating: (typeof _mobileRank === 'number') ? _mobileRank : 0 })
 
 
       });
