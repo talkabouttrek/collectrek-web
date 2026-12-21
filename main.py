@@ -436,7 +436,7 @@ def query_filtered_items(
 
 
 
-    if series and series.strip() == "Read and Talked About":
+    if series and series.strip() == "Talk About Trek Videos":
 
 
         if COLS.get("video_url"):
@@ -2419,7 +2419,7 @@ def index():
     <div class="row filters">
 
 
-      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Read and Talked About">Read and Talked About</option></select>
+      <select id="seriesFilter" onchange="onSeriesChange()"><option value="">All Series</option><option value="Talk About Trek Videos">Talk About Trek Videos</option></select>
 
 
       <select id="subSeriesFilter" onchange="loadItems()" disabled><option value="">No Sub-Series</option></select>
@@ -4818,7 +4818,7 @@ function formatSuggestBadge(r) {
     if (!dst || !src || dst.options.length > 1) return;
     Array.from(src.options).forEach(opt => {
       const v = String(opt.value || '').trim();
-      if (!v || v === 'Read and Talked About') return;
+      if (!v || v === 'Talk About Trek Videos') return;
       const o = document.createElement('option');
       o.value = v;
       o.textContent = v;
@@ -4846,7 +4846,7 @@ function formatSuggestBadge(r) {
     loadCommendations();
   }
   const _engageSfx = new Audio('/static/sounds/computer_ds9_ops_button_1.mp3');
-  _engageSfx.volume = 0.25;
+  _engageSfx.volume = 0.08;
   function playTngChirp() {
     try {
       _engageSfx.currentTime = 0;
@@ -4866,7 +4866,7 @@ function formatSuggestBadge(r) {
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(580, now);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.025, now + 0.12);
+      gain.gain.linearRampToValueAtTime(0.12, now + 0.12);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
       osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
       osc.start(now); osc.stop(now + 0.60);
