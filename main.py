@@ -2494,8 +2494,7 @@ def index():
         <label>Talk About Trek Video URL</label>
 
 
-        <a id="tatWatchBtn" href="#" target="_blank" rel="noopener" style="display:none; align-items:center; justify-content:center; gap:6px; margin:6px 0 8px 0; padding:9px 14px; border-radius:10px; background:linear-gradient(90deg,#cc3333,#ff5533); color:#fff; font-weight:900; font-size:12px; letter-spacing:0.6px; text-decoration:none;">&#9654; WATCH ON TALK ABOUT TREK</a>
-<input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
+        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
 
 
       </div>
@@ -2506,6 +2505,26 @@ def index():
 
         <label>My Notes</label>
 
+
+        
+      <div style="background:#121620; border:1px solid #364156; border-radius:10px; padding:10px; margin:8px 0;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <label style="display:flex; align-items:center; gap:6px; font-weight:800; color:#FFCC99; font-size:0.86rem; cursor:pointer;">
+            <input type="checkbox" id="dReadChk" style="width:18px; height:18px; accent-color:#FF9900;" /> READ
+          </label>
+          <input type="text" id="dReadDate" placeholder="Read Date (YYYY-MM-DD)" style="width:155px; padding:5px 8px; border-radius:6px; border:1px solid #446699; background:#0B0D13; color:#F5F2EB; font-size:0.8rem;" />
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:0.8rem; font-weight:800; color:#99AACC;">RANK:</span>
+          <div id="dRankPips" style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+            <span class="m-pip" data-r="1" onclick="setMobileRank(1)" style="width:9px;height:9px;border-radius:50%;display:inline-block;border:1px solid #FFCC66;background:#1A1F2E;"></span>
+            <span class="m-pip" data-r="2" onclick="setMobileRank(2)" style="width:9px;height:9px;border-radius:50%;display:inline-block;border:1px solid #FFCC66;background:#1A1F2E;"></span>
+            <span class="m-pip" data-r="3" onclick="setMobileRank(3)" style="width:9px;height:9px;border-radius:50%;display:inline-block;border:1px solid #FFCC66;background:#1A1F2E;"></span>
+            <span class="m-pip" data-r="4" onclick="setMobileRank(4)" style="width:9px;height:9px;border-radius:50%;display:inline-block;border:1px solid #FFCC66;background:#1A1F2E;"></span>
+          </div>
+          <span id="dRankLabel" style="font-size:0.76rem; color:#E2B475; font-weight:700; margin-left:4px;">Unranked</span>
+        </div>
+      </div>
 
         <textarea id="dNotes" rows="2" placeholder="Edition, condition, signed copy..."></textarea>
 
@@ -3266,6 +3285,19 @@ def index():
 
 
 
+    
+    let _mobileRank = 0;
+    const _RANK_NAMES = ['Unranked', 'Ensign', 'Lieutenant', 'Commander', 'Captain'];
+    function setMobileRank(r) {
+      _mobileRank = (_mobileRank === r) ? 0 : r;
+      document.querySelectorAll('#dRankPips .m-pip').forEach(el => {
+        const idx = Number(el.getAttribute('data-r'));
+        el.style.background = (idx <= _mobileRank) ? '#FFCC66' : '#1A1F2E';
+      });
+      const lbl = document.getElementById('dRankLabel');
+      if (lbl) lbl.textContent = _RANK_NAMES[_mobileRank] || 'Unranked';
+    }
+
     function openDetail(idx) {
 
 
@@ -3307,18 +3339,6 @@ def index():
 
       if (colMap.cover_artist && activeBook[colMap.cover_artist]) metaParts.push(`Cover Art: ${activeBook[colMap.cover_artist]}`);
 
-      // Talk About Trek review button
-      const tatEl = document.getElementById('tatWatchBtn');
-      const tatUrl = (typeof getVideoUrl === 'function') ? getVideoUrl(activeBook) : ((colMap.video_url && activeBook[colMap.video_url]) ? String(activeBook[colMap.video_url]).trim() : '');
-      if (tatEl) {
-        if (tatUrl && /^https?:\/\//i.test(tatUrl) && tatUrl.length > 12) {
-          tatEl.href = tatUrl;
-          tatEl.style.display = 'inline-flex';
-        } else {
-          tatEl.style.display = 'none';
-        }
-      }
-
 
 
       if (colMap.publisher && activeBook[colMap.publisher]) metaParts.push(`Publisher: ${activeBook[colMap.publisher]}`);
@@ -3331,6 +3351,7 @@ def index():
 
 
       if (activeBook[colMap.isbn]) metaParts.push(`ISBN: ${activeBook[colMap.isbn]}`);
+      if (activeBook.avg_value && Number(activeBook.avg_value) > 0) metaParts.push(`Est. Value: $${Number(activeBook.avg_value).toFixed(2)}`);
 
 
       document.getElementById('dMeta').innerHTML = metaParts.map(escapeHtml).join('<br>');
@@ -3352,6 +3373,13 @@ def index():
 
 
       document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
+      const rc = document.getElementById('dReadChk');
+      if (rc) rc.checked = Number(activeBook.consumed || 0) === 1;
+      const rd = document.getElementById('dReadDate');
+      if (rd) rd.value = activeBook.read_date || '';
+      _mobileRank = 0;
+      setMobileRank(Number(activeBook.rank_rating || 0));
+      if (typeof refreshDetailVideoCard === 'function') refreshDetailVideoCard();
 
 
       document.getElementById('dVideoUrl').value = extractVideoUrl(activeBook);
