@@ -2672,7 +2672,7 @@ def index():
       const btn = document.getElementById('pinBtn');
 
 
-      btn.textContent = adminPin ? 'Unlocked' : 'Unlock Edit';
+      if (!btn) return; btn.textContent = adminPin ? 'Unlocked' : 'Unlock Edit';
 
 
       if (adminPin) btn.classList.add('green'); else btn.classList.remove('green');
@@ -2687,7 +2687,7 @@ def index():
     function promptPin() {
 
 
-      const p = prompt('Enter Admin PIN to enable editing:', adminPin || '');
+      const p = '';
 
 
       if (p !== null) {
@@ -3458,7 +3458,7 @@ def index():
       if (!activeBook) return;
 
 
-      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      /* PIN gate removed for 1.0 local mode */
 
 
       const itemId = activeBook[colMap.id] || activeBook._rowid;
@@ -4130,7 +4130,7 @@ def index():
     async function submitNewBook(status) {
 
 
-      if (!adminPin) { promptPin(); if (!adminPin) return; }
+      /* PIN gate removed for 1.0 local mode */
 
 
       const title = document.getElementById('addTitle').value.trim();
