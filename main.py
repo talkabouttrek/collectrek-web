@@ -4678,6 +4678,18 @@ function formatSuggestBadge(r) {
 
 
 <div id="commOverlay">
+
+      <div id="ctBackupBar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 6px;padding:8px 10px;border:1px solid #334;border-radius:10px;background:#0b101b;">
+        <button type="button" onclick="ctExportBackup()" style="flex:1;min-width:130px;padding:8px 10px;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.78rem;cursor:pointer;">
+          EXPORT BACKUP
+        </button>
+        <button type="button" onclick="document.getElementById('ctImportFile').click()" style="flex:1;min-width:130px;padding:8px 10px;border-radius:8px;border:1px solid #66ccff;background:#081822;color:#66ccff;font-weight:800;font-size:0.78rem;cursor:pointer;">
+          IMPORT BACKUP
+        </button>
+        <input id="ctImportFile" type="file" accept="application/json,.json" style="display:none;" onchange="ctImportBackup(event)" />
+        <div id="ctBackupMsg" style="width:100%;font-size:0.72rem;color:#9ab;min-height:14px;"></div>
+      </div>
+
   <div id="commCard">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <div style="color:#ff9900; font-weight:900; font-size:16px; letter-spacing:1px;">LCARS LOGS</div>
@@ -5105,6 +5117,51 @@ function formatSuggestBadge(r) {
     buildDeck();
   }
 })();
+
+
+  function ctExportBackup() {
+    const key = (typeof _CT_LOCAL_KEY !== 'undefined') ? _CT_LOCAL_KEY : 'collectrek_local_v1';
+    const data = localStorage.getItem(key) || '{}';
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `collectrek_backup_${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    const msg = document.getElementById('ctBackupMsg');
+    if (msg) msg.textContent = `Exported collectrek_backup_${stamp}.json`;
+  }
+
+  function ctImportBackup(evt) {
+    const file = evt.target && evt.target.files && evt.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function() {
+      const msg = document.getElementById('ctBackupMsg');
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Invalid backup format');
+        }
+        const key = (typeof _CT_LOCAL_KEY !== 'undefined') ? _CT_LOCAL_KEY : 'collectrek_local_v1';
+        localStorage.setItem(key, JSON.stringify(parsed));
+        const count = Object.keys(parsed).length;
+        if (msg) msg.textContent = `Restored ${count} entries. Refreshing...`;
+        if (typeof applyFilters === 'function') applyFilters();
+        if (typeof loadCommendations === 'function') loadCommendations();
+      } catch (err) {
+        if (msg) msg.textContent = 'Import failed: invalid JSON backup file.';
+      } finally {
+        evt.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
+
 </script>
 
 </body>
