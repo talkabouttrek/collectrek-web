@@ -2060,6 +2060,26 @@ def printable_checklist(
 
 
 
+
+from fastapi.responses import Response as _ProxyResponse
+import urllib.request as _urllib_req
+
+@app.get("/api/img")
+def api_img_proxy(url: str):
+    if not url or "static.wikia.nocookie.net" not in url:
+        return _ProxyResponse(status_code=400)
+    try:
+        req = _urllib_req.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with _urllib_req.urlopen(req, timeout=10) as resp:
+            ctype = resp.headers.get("Content-Type", "image/jpeg")
+            return _ProxyResponse(
+                content=resp.read(),
+                media_type=ctype,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+    except Exception:
+        return _ProxyResponse(status_code=404)
+
 @app.get("/api/commendations")
 def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str = "pct", series_filter: str = ""):
     """Return Collected or Read progress breakdowns from Turso (no video_url/TAT clutter)."""
@@ -3239,7 +3259,7 @@ def index():
           img.loading = 'lazy';
 
 
-          img.src = cov;
+          img.src = safeCoverUrl(cov);
 
 
           img.onerror = () => { img.style.display = 'none'; };
@@ -3330,6 +3350,14 @@ def index():
       if (lbl) lbl.textContent = _RANK_NAMES[_mobileRank] || 'Unranked';
     }
 
+    
+  function safeCoverUrl(u) {
+    u = String(u || '').trim();
+    if (!u) return '';
+    if (u.includes('static.wikia.nocookie.net')) return '/api/img?url=' + encodeURIComponent(u);
+    return u;
+  }
+
     function openDetail(idx) {
 
 
@@ -3398,7 +3426,7 @@ def index():
       const img = document.getElementById('dCover');
 
 
-      if (cov) { img.src = cov; img.style.display = 'block'; } else { img.style.display = 'none'; }
+      if (cov) { img.src = safeCoverUrl(cov); img.style.display = 'block'; } else { img.style.display = 'none'; }
 
 
 
