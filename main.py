@@ -2450,6 +2450,7 @@ def index():
       <div class="sheet-top">
 
 
+        <div style="font-size:0.7rem;font-weight:900;letter-spacing:1.8px;color:#FF9900;margin-bottom:2px;">ARCHIVE ENTRY</div>
         <h2 id="dTitle">Book Details</h2>
 
 
@@ -2522,10 +2523,10 @@ def index():
       <div class="field">
 
 
-        <label>Talk About Trek Video URL</label>
+        <div id="dVideoUrlWrap" style="display:none;"><label>Talk About Trek Video URL</label>
 
 
-        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" />
+        <input id="dVideoUrl" placeholder="https://www.youtube.com/watch?v=..." oninput="refreshDetailVideoCard()" /></div>
 
 
       </div>
