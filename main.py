@@ -529,7 +529,7 @@ def query_filtered_items(
     sql = (
 
 
-        f'SELECT {select_expr} FROM catalog_items {where_sql} '
+        f'SELECT {select_expr}, (SELECT u.consumed FROM user_copies u WHERE u.catalog_item_id = catalog_items.id LIMIT 1) AS consumed, (SELECT u.read_date FROM user_copies u WHERE u.catalog_item_id = catalog_items.id LIMIT 1) AS read_date, (SELECT u.rank_rating FROM user_copies u WHERE u.catalog_item_id = catalog_items.id LIMIT 1) AS rank_rating FROM catalog_items {where_sql} '
 
 
         f'ORDER BY {order_prefix}COALESCE("{COLS["series"]}", \'\'), COALESCE("{COLS["pub_date"]}", \'\'), COALESCE("{COLS["title"]}", \'\') ASC;'
@@ -3375,7 +3375,7 @@ def index():
 
       document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
       const rc = document.getElementById('dReadChk');
-      if (rc) rc.checked = Number(activeBook.consumed || 0) === 1;
+      if (rc) rc.checked = ['1', 'true', 'read', 'yes'].includes(String(activeBook.consumed ?? '').trim().toLowerCase());
       const rd = document.getElementById('dReadDate');
       if (rd) rd.value = activeBook.read_date || '';
       _mobileRank = 0;
@@ -4519,7 +4519,7 @@ function formatSuggestBadge(r) {
         const badge = isStory
           ? `<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11px;background:#2b3a55;color:#ffd27d;">Story${r.source_book ? ' ? ' + r.source_book : ''}</span>`
           : '';
-        const isRead = r.status === 'Read' || r.read_status === 'Read' || r.consumed === 1;
+        const isRead = r.status === 'Read' || r.read_status === 'Read' || ['1', 'true', 'read', 'yes'].includes(String(r.consumed ?? '').trim().toLowerCase());
         const chk = (typeof renderReadCheckbox === 'function')
           ? renderReadCheckbox(r.id, isStory ? 'Short Story' : 'Book', isRead)
           : '';
