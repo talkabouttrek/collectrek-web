@@ -1292,7 +1292,7 @@ def get_single_item(item_id: str):
 
 
 def update_item_status(item_id: str, body: StatusUpdate):
-    """Read-only public Master Catalog mode: personal tracking is stored on each user device."""
+    """Read-only public Master Catalog: personal tracking stays on each device."""
     return {"ok": True, "local_only": True}
 
 @app.post("/api/items")
@@ -1301,7 +1301,13 @@ def update_item_status(item_id: str, body: StatusUpdate):
 def create_item(body: NewBookPayload):
 
 
-        col_values = {
+    if body.pin.strip() != ADMIN_PIN:
+
+
+        raise HTTPException(status_code=403, detail="Invalid PIN")
+
+
+    col_values = {
 
 
         COLS["title"]: smart_title_case(body.title.strip()),
@@ -2646,7 +2652,6 @@ def index():
 
 
     let activeBook = null;
-      activeBook = _ctApplyLocal(activeBook);
 
 
     let adminPin = localStorage.getItem('collectrek_pin') || '';
@@ -3279,69 +3284,7 @@ def index():
     return u;
   }
 
-    
-  const _CT_LOCAL_KEY = 'collectrek_local_v1';
-  function _ctLoadLocal() {
-    try { return JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}') || {}; }
-    catch (_) { return {}; }
-  }
-  function _ctSaveLocal(map) {
-    try { localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(map || {})); }
-    catch (_) {}
-  }
-  function _ctKey(item) {
-    if (!item) return '';
-    return String(item.catalog_id || item.id || '').trim();
-  }
-  function _ctApplyLocal(item) {
-    if (!item) return item;
-    const k = _ctKey(item);
-    const local = _ctLoadLocal()[k];
-    if (!local) return item;
-    return Object.assign({}, item, {
-      status: local.status !== undefined ? local.status : item.status,
-      consumed: local.consumed !== undefined ? local.consumed : item.consumed,
-      read_date: local.read_date !== undefined ? local.read_date : item.read_date,
-      rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
-      notes: local.notes !== undefined ? local.notes : item.notes,
-    });
-  }
-  function _ctSetLocalEntry(item, data) {
-    const k = _ctKey(item);
-    if (!k) return;
-    const map = _ctLoadLocal();
-    map[k] = {
-      status: data.status || 'Wishlist',
-      consumed: data.consumed ? 1 : 0,
-      read_date: data.read_date || '',
-      rank_rating: Number(data.rank_rating || 0),
-      notes: data.notes || '',
-      updated_at: new Date().toISOString(),
-    };
-    _ctSaveLocal(map);
-  }
-
-  
-  async function saveDetail() {
-    if (!activeBook) return;
-    const stEl = document.getElementById('dStatus');
-    const ntEl = document.getElementById('dNotes');
-    const rcEl = document.getElementById('dReadChk');
-    const rdEl = document.getElementById('dReadDate');
-    const payload = {
-      status: stEl ? stEl.value : (activeBook.status || 'Wishlist'),
-      notes: ntEl ? ntEl.value : '',
-      consumed: (rcEl && rcEl.checked) ? 1 : 0,
-      read_date: rdEl ? rdEl.value.trim() : '',
-      rank_rating: (typeof _mobileRank === 'number') ? _mobileRank : 0,
-    };
-    _ctSetLocalEntry(activeBook, payload);
-    Object.assign(activeBook, payload);
-    if (typeof closeDetail === 'function') closeDetail();
-    if (typeof applyFilters === 'function') applyFilters();
-  }
-
-  function openDetail(idx) {
+    function openDetail(idx) {
 
 
       activeBook = allItems[idx];
@@ -4678,6 +4621,18 @@ function formatSuggestBadge(r) {
 
 
 <div id="commOverlay">
+
+      <div id="ctBackupBar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 6px;padding:8px 10px;border:1px solid #334;border-radius:10px;background:#0b101b;">
+        <button type="button" onclick="ctExportBackup()" style="flex:1;min-width:130px;padding:8px 10px;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.78rem;cursor:pointer;">
+          EXPORT BACKUP
+        </button>
+        <button type="button" onclick="document.getElementById('ctImportFile').click()" style="flex:1;min-width:130px;padding:8px 10px;border-radius:8px;border:1px solid #66ccff;background:#081822;color:#66ccff;font-weight:800;font-size:0.78rem;cursor:pointer;">
+          IMPORT BACKUP
+        </button>
+        <input id="ctImportFile" type="file" accept="application/json,.json" style="display:none;" onchange="ctImportBackup(event)" />
+        <div id="ctBackupMsg" style="width:100%;font-size:0.72rem;color:#9ab;min-height:14px;"></div>
+      </div>
+
   <div id="commCard">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <div style="color:#ff9900; font-weight:900; font-size:16px; letter-spacing:1px;">LCARS LOGS</div>
@@ -5105,6 +5060,84 @@ function formatSuggestBadge(r) {
     buildDeck();
   }
 })();
+
+
+  const _CT_LOCAL_KEY = 'collectrek_local_v1';
+  function _ctLoadLocal() {
+    try { return JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+  function _ctSaveLocal(map) {
+    try { localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(map || {})); }
+    catch (_) {}
+  }
+  function _ctKey(item) {
+    if (!item) return '';
+    return String(item.catalog_id || item.id || '').trim();
+  }
+  function _ctApplyLocal(item) {
+    if (!item) return item;
+    const local = _ctLoadLocal()[_ctKey(item)];
+    if (!local) return item;
+    return Object.assign({}, item, {
+      status: local.status !== undefined ? local.status : item.status,
+      consumed: local.consumed !== undefined ? local.consumed : item.consumed,
+      read_date: local.read_date !== undefined ? local.read_date : item.read_date,
+      rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
+      notes: local.notes !== undefined ? local.notes : item.notes,
+    });
+  }
+  function _ctSetLocalEntry(item, data) {
+    const k = _ctKey(item);
+    if (!k) return;
+    const map = _ctLoadLocal();
+    map[k] = {
+      status: data.status || 'Wishlist',
+      consumed: data.consumed ? 1 : 0,
+      read_date: data.read_date || '',
+      rank_rating: Number(data.rank_rating || 0),
+      notes: data.notes || '',
+      updated_at: new Date().toISOString(),
+    };
+    _ctSaveLocal(map);
+  }
+  function ctExportBackup() {
+    const data = localStorage.getItem(_CT_LOCAL_KEY) || '{}';
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `collectrek_backup_${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    const msg = document.getElementById('ctBackupMsg');
+    if (msg) msg.textContent = `Exported collectrek_backup_${stamp}.json`;
+  }
+  function ctImportBackup(evt) {
+    const file = evt.target && evt.target.files && evt.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function() {
+      const msg = document.getElementById('ctBackupMsg');
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid');
+        localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(parsed));
+        if (msg) msg.textContent = `Restored ${Object.keys(parsed).length} entries.`;
+        if (typeof applyFilters === 'function') applyFilters();
+        if (typeof loadCommendations === 'function') loadCommendations();
+      } catch (_) {
+        if (msg) msg.textContent = 'Import failed: invalid JSON backup file.';
+      } finally {
+        evt.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
+
 </script>
 
 </body>
