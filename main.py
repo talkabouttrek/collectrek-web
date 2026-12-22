@@ -2465,6 +2465,9 @@ def index():
       flex-wrap: wrap !important;
     }
   }
+
+  /* borg-green-glow: subtle Borg cube emerald accent along bottom seam */
+  body { border-bottom: 2px solid rgba(51, 204, 153, 0.45); box-shadow: inset 0 -12px 24px rgba(51, 204, 153, 0.08); }
 </style>
 
 </head>
@@ -5520,6 +5523,7 @@ function formatSuggestBadge(r) {
 
   // CT_LOCAL_COMMENDATIONS: compute LOGS / Commendations strictly from localStorage
   async function loadCommendations() {
+    try {
     const sum = document.getElementById('commSummary') || document.querySelector('#commOverlay .comm-summary');
     const body = document.getElementById('commBars') || document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
     const _rawLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
@@ -5563,6 +5567,10 @@ function formatSuggestBadge(r) {
           <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;">${d.done}/${d.total} (${sp}%)</span>
         </div>`;
       }).join('') || '<div style="padding:14px;color:#9ca3af;">No books marked yet.</div>';
+    }
+    } catch (err) {
+      const s = document.getElementById('commSummary');
+      if (s) s.textContent = 'LOGS ERROR: ' + (err && err.message ? err.message : err);
     }
   }
 
