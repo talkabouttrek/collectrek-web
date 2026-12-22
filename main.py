@@ -5523,12 +5523,12 @@ function formatSuggestBadge(r) {
       const stats = (document.getElementById('statsBar') || {}).textContent || '';
       const subject = encodeURIComponent('CollecTrek 1.0 Feedback (Bug / Feature)');
       const body = encodeURIComponent(
-        'Type (Bug or Feature Request): \n\n' +
-        'What happened / What would you like added?: \n\n\n' +
+        'Type (Bug or Feature Request):\n\n' +
+        'What happened / What would you like added?:\n\n\n' +
         '--- Auto Info ---\n' +
         'Theme: ' + theme + '\n' +
         'Stats: ' + stats + '\n' +
-        'Browser: ' + navigator.userAgent
+        'URL: ' + window.location.href
       );
       window.location.href = 'mailto:talkabouttrek@gmail.com?subject=' + subject + '&body=' + body;
     } catch (_) {}
