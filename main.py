@@ -4729,8 +4729,9 @@ function formatSuggestBadge(r) {
     const btn = document.createElement('button');
     btn.id = 'commFab';
     btn.type = 'button';
-    btn.textContent = 'LOGS';
-    btn.onclick = openCommendations;
+    btn.id = 'ctBulkBtn';
+    btn.textContent = 'SELECT';
+    btn.onclick = ctToggleBulkMode;
 
     // Find the existing ADD button in the main header
     const candidates = Array.from(document.querySelectorAll('header button, nav button, button, a'));
@@ -5316,7 +5317,7 @@ function formatSuggestBadge(r) {
 
   function ctBulkApply(newStatus) {
     if (window._ctSelectedIds.size === 0) return;
-    const key = 'collectrek_local_v1';
+    const key = 'collectrek_pin';
     let store = {};
     try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
     window._ctSelectedIds.forEach(cid => {
