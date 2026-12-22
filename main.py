@@ -5507,6 +5507,23 @@ function formatSuggestBadge(r) {
 
 
 
+  function ctReportBugOrFeature() {
+    try {
+      const theme = localStorage.getItem('collectrek_theme_v1') || 'lcars';
+      const stats = (document.getElementById('statsBar') || {}).textContent || '';
+      const subject = encodeURIComponent('CollecTrek 1.0 Feedback (Bug / Feature)');
+      const body = encodeURIComponent(
+        'Type (Bug or Feature Request): \n\n' +
+        'What happened / What would you like added?: \n\n\n' +
+        '--- Auto Info ---\n' +
+        'Theme: ' + theme + '\n' +
+        'Stats: ' + stats + '\n' +
+        'Browser: ' + navigator.userAgent
+      );
+      window.location.href = 'mailto:talkabouttrek@gmail.com?subject=' + subject + '&body=' + body;
+    } catch (_) {}
+  }
+
   function openCtReadme() {
     const s = document.getElementById('settingsOverlay');
     if (s) s.style.display = 'none';
@@ -5734,6 +5751,10 @@ function formatSuggestBadge(r) {
     <button id="ctReadmeBtn" type="button" onclick="openCtReadme()"
       style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:10px 14px;margin-bottom:10px;border-radius:10px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;font-weight:900;font-size:0.82rem;letter-spacing:0.05em;cursor:pointer;">
       &#128214; READ ME / FIELD GUIDE
+    </button>
+
+    <button id="ctBugReportBtn" type="button" onclick="ctReportBugOrFeature()" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:10px 14px;margin-bottom:10px;border-radius:10px;border:1px solid #f59e0b;background:#1a1306;color:#f59e0b;font-weight:900;font-size:0.82rem;letter-spacing:0.05em;cursor:pointer;">
+      &#128030; REPORT BUG / SUGGEST FEATURE
     </button>
 
     <a id="ctSettingsKofi" href="https://ko-fi.com/talkabouttrek" target="_blank" rel="noopener noreferrer"
