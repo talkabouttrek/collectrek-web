@@ -5636,14 +5636,18 @@ function formatSuggestBadge(r) {
     const KEY = 'collectrek_seen_welcome_v1';
     const showOnce = () => {
       try {
-        if (!localStorage.getItem(KEY) && typeof openCtReadme === 'function') {
-          openCtReadme();
+        if (localStorage.getItem(KEY)) return;
+        const el = document.getElementById('ctReadmeOverlay');
+        if (el) {
+          el.style.display = 'flex';
           localStorage.setItem(KEY, '1');
+        } else {
+          setTimeout(showOnce, 250);
         }
       } catch (_) {}
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(showOnce, 450));
-    else setTimeout(showOnce, 450);
+    if (document.readyState === 'complete') setTimeout(showOnce, 200);
+    else window.addEventListener('load', () => setTimeout(showOnce, 200));
   })();
 
 </script>
