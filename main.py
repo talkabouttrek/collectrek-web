@@ -5548,17 +5548,19 @@ function formatSuggestBadge(r) {
     });
 
     const pct = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
+    const _tk = (function(){ try { return localStorage.getItem('collectrek_theme_v1') || 'lcars'; } catch (_) { return 'lcars'; } })();
+    const _pal = (typeof _CT_PALETTES !== 'undefined' && _CT_PALETTES[_tk]) ? _CT_PALETTES[_tk] : { primary: '#FF9900', secondary: '#66CCFF' };
     if (sum) sum.textContent = `${mode}: ${totalDone} / ${totalAll} (${pct}%) ? saved locally`;
     if (body) {
       const rows = Object.entries(bySeries).sort((a, b) => (b[1].done / b[1].total) - (a[1].done / a[1].total));
       body.innerHTML = rows.map(([s, d]) => {
         const sp = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
-        return `<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-bottom:1px solid #222938;font-size:0.8rem;">
-          <strong style="color:#FF9900;">${s}</strong>
-          <div style="flex:1;margin:0 10px;height:6px;background:#1a2030;border-radius:99px;overflow:hidden;">
-            <div style="width:${sp}%;height:100%;background:#66CCFF;"></div>
+        return `<div style="display:grid;grid-template-columns:56px 1fr 82px;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid #222938;font-size:0.82rem;">
+          <strong style="color:${_pal.primary};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s}</strong>
+          <div style="width:100%;min-width:60px;height:10px;background:#1a2030;border-radius:99px;overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
+            <div style="width:${sp}%;height:100%;background:${sp === 100 ? '#33cc99' : _pal.secondary};border-radius:99px;transition:width 0.35s ease;"></div>
           </div>
-          <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;">${d.done}/${d.total} (${sp}%)</span>
+          <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;">${d.done}/${d.total} (${sp}%)</span>
         </div>`;
       }).join('') || '<div style="padding:14px;color:#9ca3af;">No books marked yet.</div>';
     }
