@@ -3671,6 +3671,7 @@ def index():
 
 
     function closeModal(id) {
+      if (id === 'detailModal' && window._ctSkipAutoSave) { window._ctSkipAutoSave = false; document.getElementById(id).classList.remove('open'); return; }
       if (id === 'detailModal' && typeof activeBook !== 'undefined' && activeBook) {
         try {
           const cid = String((colMap.catalog_id && activeBook[colMap.catalog_id]) || activeBook[colMap.id] || activeBook.catalog_id || activeBook.id || '').trim().toUpperCase();
@@ -3713,6 +3714,32 @@ def index():
 
     async function saveDetailStatus(newStatus) {
       if (!activeBook) return;
+      if (newStatus === '') {
+        try {
+          const cid = String((colMap.catalog_id && activeBook[colMap.catalog_id]) || activeBook[colMap.id] || activeBook.catalog_id || activeBook.id || '').trim().toUpperCase();
+          const altId = String((colMap.id && activeBook[colMap.id]) || activeBook.id || '').trim().toUpperCase();
+          if (typeof _ctLoadLocal === 'function' && typeof _ctSaveLocal === 'function') {
+            const store = _ctLoadLocal();
+            if (cid) delete store[cid];
+            if (altId) delete store[altId];
+            _ctSaveLocal(store);
+          }
+          activeBook[colMap.status] = '';
+          activeBook.consumed = 0;
+          activeBook.notes = '';
+          activeBook.read_date = '';
+          activeBook.rank_rating = 0;
+          _mobileRank = 0;
+          const nEl = document.getElementById('dNotes'); if (nEl) nEl.value = '';
+          const rEl = document.getElementById('dReadChk'); if (rEl) rEl.checked = false;
+          const dEl = document.getElementById('dReadDate'); if (dEl) dEl.value = '';
+          if (typeof setMobileRank === 'function') setMobileRank(0);
+          window._ctSkipAutoSave = true;
+        } catch (_) {}
+        if (typeof closeModal === 'function') closeModal('detailModal');
+        if (typeof loadItems === 'function') loadItems();
+        return;
+      }
       const notes = (document.getElementById('dNotes') && document.getElementById('dNotes').value) || '';
       const readEl = document.getElementById('dReadChk') || document.getElementById('dRead') || document.getElementById('dConsumed');
       const consumed = readEl ? (readEl.checked ? 1 : 0) : (activeBook.consumed ? 1 : 0);
