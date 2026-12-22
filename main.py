@@ -2420,6 +2420,33 @@ def index():
   <link rel="stylesheet" href="/static/lcars_web.css?v=6" />
 
 
+
+
+<style id="ctBorgBarKillerLive">
+  html {
+    background: #0B0D13 !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+  }
+  body {
+    background: transparent !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    margin: 0 !important;
+    padding-bottom: 80px !important;
+  }
+  #results {
+    background: transparent !important;
+    border: none !important;
+  }
+  #suggestBox:empty {
+    display: none !important;
+    padding: 0 !important;
+    border: none !important;
+    min-height: 0 !important;
+  }
+</style>
+
 </head>
 
 
