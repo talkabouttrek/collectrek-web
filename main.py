@@ -5301,6 +5301,23 @@ function formatSuggestBadge(r) {
     else location.reload();
   }
 
+
+
+  // CT_JUMP_TOP: show floating ? TOP pill after scrolling down
+  (function() {
+    function _ctUpdateJumpTop() {
+      const btn = document.getElementById('ctJumpTopBtn');
+      if (!btn) return;
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      btn.style.display = y > 350 ? 'inline-flex' : 'none';
+      const bulkBar = document.getElementById('ctBulkBar');
+      const bulkOpen = bulkBar && bulkBar.style.display !== 'none' && bulkBar.style.display !== '';
+      btn.style.bottom = bulkOpen ? '68px' : '18px';
+    }
+    window.addEventListener('scroll', _ctUpdateJumpTop, { passive: true });
+    setInterval(_ctUpdateJumpTop, 400);
+  })();
+
 </script>
 
 
@@ -5352,6 +5369,13 @@ function formatSuggestBadge(r) {
     <button type="button" onclick="ctToggleBulkMode(false)" style="padding:7px 10px;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.76rem;cursor:pointer;">DONE</button>
   </div>
 </div>
+
+
+
+<button id="ctJumpTopBtn" type="button" aria-label="Jump to top" onclick="window.scrollTo({top:0,behavior:'smooth'})"
+  style="display:none;position:fixed;right:14px;bottom:18px;z-index:9990;padding:8px 12px;border-radius:999px;border:1.5px solid #FF9900;background:rgba(11,13,19,0.92);color:#FF9900;font-weight:900;font-size:0.74rem;letter-spacing:0.06em;box-shadow:0 4px 16px rgba(0,0,0,0.65);cursor:pointer;backdrop-filter:blur(4px);transition:opacity 0.2s ease,bottom 0.2s ease;">
+  &#9650; TOP
+</button>
 
 </body>
 
