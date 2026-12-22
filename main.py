@@ -5385,12 +5385,16 @@ function formatSuggestBadge(r) {
   }
 
   function ctToggleBulkMode(force) {
-    window._ctBulkMode = (typeof force === 'boolean') ? force : !window._ctBulkMode;
-    if (!window._ctBulkMode) {
-      window._ctSelectedIds.clear();
+    try {
+      window._ctBulkMode = (typeof force === 'boolean') ? force : !window._ctBulkMode;
+      if (!window._ctBulkMode) {
+        window._ctSelectedIds.clear();
+      }
+      ctInjectBulkCheckboxes(true);
+      ctUpdateBulkUI();
+    } catch (e) {
+      alert('SELECT error: ' + (e && e.message ? e.message : e));
     }
-    ctInjectBulkCheckboxes(true);
-    ctUpdateBulkUI();
   }
 
   function ctInjectBulkCheckboxes(resetExisting) {
