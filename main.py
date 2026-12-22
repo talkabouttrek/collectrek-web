@@ -5368,6 +5368,7 @@ function formatSuggestBadge(r) {
   }
 
   function ctUpdateBulkUI() {
+    if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     const cnt = document.getElementById('ctBulkCount');
     if (cnt) cnt.textContent = window._ctSelectedIds.size + ' selected';
     const bar = document.getElementById('ctBulkBar');
@@ -5385,6 +5386,7 @@ function formatSuggestBadge(r) {
   }
 
   function ctToggleBulkMode(force) {
+    if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     try {
       window._ctBulkMode = (typeof force === 'boolean') ? force : !window._ctBulkMode;
       if (!window._ctBulkMode) {
@@ -5398,6 +5400,7 @@ function formatSuggestBadge(r) {
   }
 
   function ctInjectBulkCheckboxes(resetExisting) {
+    if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     if (resetExisting) {
       document.querySelectorAll('.ct-bulk-chk').forEach(el => el.remove());
     }
@@ -5427,6 +5430,7 @@ function formatSuggestBadge(r) {
   }
 
   function ctSelectAllVisible() {
+    if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     document.querySelectorAll('.ct-bulk-chk').forEach(chk => {
       const cid = String(chk.getAttribute('data-cid') || '').trim().toUpperCase();
       if (cid) {
@@ -5438,6 +5442,7 @@ function formatSuggestBadge(r) {
   }
 
   function ctBulkApply(newStatus) {
+    if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     if (window._ctSelectedIds.size === 0) return;
     const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
     let store = {};
