@@ -3368,6 +3368,9 @@ def index():
 
 
         card.className = 'card';
+        if (colMap.catalog_id && item[colMap.catalog_id]) {
+          card.setAttribute('data-cid', String(item[colMap.catalog_id]).trim().toUpperCase());
+        }
 
 
         card.onclick = () => openDetail(idx);
@@ -5432,7 +5435,7 @@ function formatSuggestBadge(r) {
     const cards = container.querySelectorAll('.card, .item-card');
     cards.forEach((card) => {
       if (card.querySelector('.ct-bulk-chk')) return;
-      const cid = _ctExtractCardCid(card) || String(card.getAttribute('data-id') || '').trim().toUpperCase();
+      const cid = String(card.getAttribute('data-cid') || '').trim().toUpperCase() || _ctExtractCardCid(card);
       if (!cid) return;
 
       const chk = document.createElement('input');
@@ -5441,7 +5444,7 @@ function formatSuggestBadge(r) {
       chk.setAttribute('data-cid', cid);
       chk.checked = window._ctSelectedIds.has(cid);
       chk.style.cssText = (window._ctBulkMode ? 'display:inline-block;' : 'display:none;')
-        + 'width:22px;height:22px;accent-color:#66CCFF;margin-right:10px;flex-shrink:0;cursor:pointer;position:relative;z-index:10;';
+        + 'width:22px;height:22px;min-width:22px;accent-color:#66CCFF;margin-right:10px;flex-shrink:0;cursor:pointer;position:relative;z-index:10;opacity:1;visibility:visible;';
       chk.addEventListener('click', (e) => {
         e.stopPropagation();
         if (chk.checked) window._ctSelectedIds.add(cid);
