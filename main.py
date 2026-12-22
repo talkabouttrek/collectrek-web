@@ -409,7 +409,7 @@ def query_filtered_items(
     if view == "owned":
 
 
-        where.append(f"{st_col} IN ('owned', 'yes', '1', 'true', 'have')")
+        pass  # CT_CLIENT_SIDE_VIEW: handled locally in browser localStorage
 
 
     elif view == "reviewed":
@@ -430,7 +430,7 @@ def query_filtered_items(
     elif view == "wishlist":
 
 
-        where.append(f"{st_col} IN ('wishlist', 'wishlisted', 'want')")
+        pass  # CT_CLIENT_SIDE_VIEW: handled locally in browser localStorage
 
 
 
@@ -2364,6 +2364,7 @@ def index():
 
       <button id="logsRowBtn" type="button" onclick="openCommendations()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;white-space:nowrap;">LOGS</button>
       <button id="settingsBtn" type="button" onclick="openSettings()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #CC99CC;background:#19101d;color:#CC99CC;white-space:nowrap;">SETTINGS</button>
+      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
 
 
       
@@ -3121,10 +3122,16 @@ def index():
 
 
 
-        const ownedCnt = allItems.filter(it => isItemOwned(it[colMap.status])).length;
-        const wishCnt = allItems.filter(it => (typeof isItemWishlist === 'function' ? isItemWishlist(it[colMap.status]) : ['wishlist','wishlisted','want'].includes((it[colMap.status] || '').toString().trim().toLowerCase()))).length;
-
-
+        const _ctAllMerged = allItems.slice();
+        const _ctIsWish = (v) => (typeof isItemWishlist === 'function' ? isItemWishlist(v) : ['wishlist','wishlisted','want'].includes((v || '').toString().trim().toLowerCase()));
+        const ownedCnt = _ctAllMerged.filter(it => isItemOwned(it[colMap.status])).length;
+        const wishCnt = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status])).length;
+        const _ctActiveView = (typeof currentView !== 'undefined' ? currentView : 'all');
+        if (_ctActiveView === 'owned') {
+          allItems = _ctAllMerged.filter(it => isItemOwned(it[colMap.status]));
+        } else if (_ctActiveView === 'wishlist') {
+          allItems = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status]));
+        }
         document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned: ${ownedCnt} | Wishlist: ${wishCnt}`;
 
 
@@ -5257,6 +5264,72 @@ function formatSuggestBadge(r) {
     _ctApplyTheme(saved);
   })();
 
+
+
+  // CT_BULK_SELECT: multi-select books and save Owned / Wishlist / Clear to localStorage
+  window._ctBulkMode = false;
+  window._ctSelectedIds = new Set();
+
+  function ctUpdateBulkUI() {
+    const cnt = document.getElementById('ctBulkCount');
+    if (cnt) cnt.textContent = window._ctSelectedIds.size + ' selected';
+    const bar = document.getElementById('ctBulkBar');
+    if (bar) bar.style.display = window._ctBulkMode ? 'flex' : 'none';
+    const btn = document.getElementById('ctBulkBtn');
+    if (btn) {
+      btn.style.background = window._ctBulkMode ? '#66CCFF' : '#081822';
+      btn.style.color = window._ctBulkMode ? '#0B0D13' : '#66CCFF';
+    }
+    document.querySelectorAll('.ct-bulk-chk').forEach(chk => {
+      chk.style.display = window._ctBulkMode ? 'inline-block' : 'none';
+      chk.checked = window._ctSelectedIds.has(chk.getAttribute('data-cid'));
+    });
+  }
+
+  function ctToggleBulkMode(force) {
+    window._ctBulkMode = (typeof force === 'boolean') ? force : !window._ctBulkMode;
+    if (!window._ctBulkMode) window._ctSelectedIds.clear();
+    ctInjectBulkCheckboxes();
+    ctUpdateBulkUI();
+  }
+
+  function ctInjectBulkCheckboxes() {
+    const cards = document.querySelectorAll('#results > div, #results .card, #results .item-card');
+    cards.forEach((card, idx) => {
+      if (card.querySelector('.ct-bulk-chk')) return;
+      const it = (typeof allItems !== 'undefined' && allItems[idx]) ? allItems[idx] : null;
+      const cid = it ? String(it[colMap.catalog_id] || it[colMap.id] || idx) : String(idx);
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.className = 'ct-bulk-chk';
+      chk.setAttribute('data-cid', cid);
+      chk.style.cssText = 'display:none;width:20px;height:20px;accent-color:#66CCFF;margin-right:8px;flex-shrink:0;cursor:pointer;';
+      chk.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (chk.checked) window._ctSelectedIds.add(cid);
+        else window._ctSelectedIds.delete(cid);
+        ctUpdateBulkUI();
+      });
+      card.insertBefore(chk, card.firstChild);
+    });
+  }
+
+  function ctBulkApply(newStatus) {
+    if (window._ctSelectedIds.size === 0) return;
+    const key = 'collectrek_local_v1';
+    let store = {};
+    try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
+    window._ctSelectedIds.forEach(cid => {
+      store[cid] = Object.assign({}, store[cid] || {}, { status: newStatus });
+    });
+    try { localStorage.setItem(key, JSON.stringify(store)); } catch (_) {}
+    window._ctSelectedIds.clear();
+    window._ctBulkMode = false;
+    ctUpdateBulkUI();
+    if (typeof loadItems === 'function') loadItems();
+    else location.reload();
+  }
+
 </script>
 
 
@@ -5293,6 +5366,18 @@ function formatSuggestBadge(r) {
        style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:900;font-size:0.82rem;text-decoration:none;letter-spacing:0.04em;">
       &#9749; SUPPORT COLLECTREK &amp; TALK ABOUT TREK
     </a>
+  </div>
+</div>
+
+
+
+<div id="ctBulkBar" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:9995;background:#0B0D13;border-top:2px solid #66CCFF;padding:10px 12px;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;box-shadow:0 -8px 24px rgba(0,0,0,0.75);font-family:system-ui,-apple-system,sans-serif;">
+  <div id="ctBulkCount" style="color:#66CCFF;font-weight:900;font-size:0.82rem;white-space:nowrap;">0 selected</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+    <button type="button" onclick="ctBulkApply('Owned')" style="padding:7px 11px;border-radius:8px;border:1px solid #7FA3CF;background:#102233;color:#9FBCE0;font-weight:800;font-size:0.76rem;cursor:pointer;">OWNED</button>
+    <button type="button" onclick="ctBulkApply('Wishlist')" style="padding:7px 11px;border-radius:8px;border:1px solid #D99B52;background:#241908;color:#E2B475;font-weight:800;font-size:0.76rem;cursor:pointer;">WISHLIST</button>
+    <button type="button" onclick="ctBulkApply('')" style="padding:7px 11px;border-radius:8px;border:1px solid #4b5563;background:#141821;color:#9ca3af;font-weight:800;font-size:0.76rem;cursor:pointer;">CLEAR</button>
+    <button type="button" onclick="ctToggleBulkMode(false)" style="padding:7px 10px;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.76rem;cursor:pointer;">DONE</button>
   </div>
 </div>
 
