@@ -5102,8 +5102,8 @@ function formatSuggestBadge(r) {
     const local = _ctLoadLocal()[_ctKey(item)];
     if (!local) return item;
     return Object.assign({}, item, {
-      status: local.status !== undefined ? local.status : item.status,
-      consumed: local.consumed !== undefined ? local.consumed : item.consumed,
+      status: local.status !== undefined ? local.status : 'Wishlist',
+      consumed: local.consumed !== undefined ? local.consumed : 0,
       read_date: local.read_date !== undefined ? local.read_date : item.read_date,
       rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
       notes: local.notes !== undefined ? local.notes : item.notes,
