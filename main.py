@@ -5407,6 +5407,7 @@ function formatSuggestBadge(r) {
     });
   }
 
+  window.ctToggleBulkMode = ctToggleBulkMode;
   function ctToggleBulkMode(force) {
     if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     try {
@@ -5428,10 +5429,10 @@ function formatSuggestBadge(r) {
     }
     const container = document.getElementById('results');
     if (!container) return;
-    const cards = container.querySelectorAll('.card');
+    const cards = container.querySelectorAll('.card, .item-card');
     cards.forEach((card) => {
       if (card.querySelector('.ct-bulk-chk')) return;
-      const cid = _ctExtractCardCid(card);
+      const cid = _ctExtractCardCid(card) || String(card.getAttribute('data-id') || '').trim().toUpperCase();
       if (!cid) return;
 
       const chk = document.createElement('input');
