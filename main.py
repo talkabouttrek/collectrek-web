@@ -5617,11 +5617,11 @@ function formatSuggestBadge(r) {
 
   // CT_THEME_FORCE: override inline hex accents so all 5 era themes visibly recolor the UI
   const _CT_PALETTES = {
-    lcars: { primary: '#FF9900', secondary: '#66CCFF', tertiary: '#CC99CC', bg: '#0B0D13', panel: '#121622' },
-    tos:   { primary: '#E5B80B', secondary: '#4FA3FF', tertiary: '#CC3333', bg: '#0A0B0F', panel: '#141720' },
-    ds9:   { primary: '#D4A373', secondary: '#7FA3CF', tertiary: '#9B72AA', bg: '#0B0C10', panel: '#151821' },
-    voy:   { primary: '#66CCFF', secondary: '#9FBCE0', tertiary: '#A78BFA', bg: '#080C14', panel: '#101827' },
-    ent:   { primary: '#3B82F6', secondary: '#F59E0B', tertiary: '#94A3B8', bg: '#090D16', panel: '#111827' }
+    lcars: { primary: '#FF9900', secondary: '#66CCFF', tertiary: '#CC99CC', bg: '#0B0D13', panel: '#141926' },
+    tos:   { primary: '#F5C518', secondary: '#4FA3FF', tertiary: '#EF4444', bg: '#161108', panel: '#221B0E' },
+    ds9:   { primary: '#D97706', secondary: '#C084FC', tertiary: '#94A3B8', bg: '#140C12', panel: '#21141E' },
+    voy:   { primary: '#38BDF8', secondary: '#818CF8', tertiary: '#2DD4BF', bg: '#071422', panel: '#0D2136' },
+    ent:   { primary: '#60A5FA', secondary: '#F59E0B', tertiary: '#94A3B8', bg: '#0C141F', panel: '#152233' }
   };
   function _ctApplyTheme(key) {
     const pal = _CT_PALETTES[key] || _CT_PALETTES.lcars;
@@ -5645,8 +5645,9 @@ function formatSuggestBadge(r) {
       #statsBar { color: ${pal.primary} !important; }
       #ctBulkBar { border-top-color: ${pal.secondary} !important; }
       #ctReadmeOverlay > div, #settingsOverlay > div { border-color: ${pal.secondary} !important; background: ${pal.bg} !important; }
-      header { border-bottom-color: ${pal.primary} !important; }
-      .item-card, .card { background-color: ${pal.panel} !important; border-color: ${pal.secondary}44 !important; }
+      header { background-color: ${pal.panel} !important; border-bottom: 2px solid ${pal.primary} !important; }
+      .item-card, .card, #commCard { background-color: ${pal.panel} !important; border-color: ${pal.secondary}55 !important; }
+      #commEngageBtn { background: ${pal.primary} !important; color: #000 !important; }
       #ctVolSlider { accent-color: ${pal.primary} !important; }
       #ctVolLabel { color: ${pal.primary} !important; }
     `;
