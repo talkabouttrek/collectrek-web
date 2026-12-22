@@ -3480,6 +3480,16 @@ def index():
       });
       const lbl = document.getElementById('dRankLabel');
       if (lbl) lbl.textContent = _RANK_NAMES[_mobileRank] || 'Unranked';
+      try {
+        if (typeof activeBook !== 'undefined' && activeBook && typeof _ctLoadLocal === 'function' && typeof _ctSaveLocal === 'function') {
+          const cid = String((colMap.catalog_id && activeBook[colMap.catalog_id]) || activeBook[colMap.id] || activeBook.catalog_id || activeBook.id || '').trim().toUpperCase();
+          if (cid) {
+            const store = _ctLoadLocal();
+            store[cid] = Object.assign({}, store[cid] || {}, { rank: _mobileRank });
+            _ctSaveLocal(store);
+          }
+        }
+      } catch (_) {}
     }
 
     
@@ -4486,65 +4496,35 @@ async function quickSuggest(kw) {
 
 
 async function toggleRead(id, kind, checkboxEl) {
-
-
   const isRead = checkboxEl.checked;
-
-
   checkboxEl.disabled = true;
-
-
   try {
-
-
-    const res = await fetch('/api/toggle_read', {
-
-
-      method: 'POST',
-
-
-      headers: { 'Content-Type': 'application/json' },
-
-
-      body: JSON.stringify({ id: id, kind: kind || 'Book', read: isRead })
-
-
-    });
-
-
-    const data = await res.json();
-
-
-    if (!data.ok) {
-
-
-      checkboxEl.checked = !isRead;
-
-
-      alert('Could not save Read status: ' + (data.error || 'Unknown error'));
-
-
+    if (typeof _ctLoadLocal === 'function' && typeof _ctSaveLocal === 'function') {
+      const store = _ctLoadLocal();
+      const key = String(id || '').trim().toUpperCase();
+      if (key) {
+        store[key] = Object.assign({}, store[key] || {}, { read: isRead ? 1 : 0, is_read: isRead ? 1 : 0 });
+        _ctSaveLocal(store);
+      }
     }
-
-
+  } catch (_) {}
+  try {
+    const res = await fetch('/api/toggle_read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, kind: kind || 'Book', read: isRead })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      checkboxEl.checked = !isRead;
+      alert('Could not save Read status: ' + (data.error || 'Unknown error'));
+    }
   } catch (err) {
-
-
     checkboxEl.checked = !isRead;
-
-
     alert('Network error saving Read status.');
-
-
   } finally {
-
-
     checkboxEl.disabled = false;
-
-
   }
-
-
 }
 
 
