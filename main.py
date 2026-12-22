@@ -3582,13 +3582,19 @@ def index():
 
 
 
-      document.getElementById('dNotes').value = activeBook[colMap.notes] || '';
+      const _openCid = String((colMap.catalog_id && activeBook[colMap.catalog_id]) || activeBook[colMap.id] || activeBook.catalog_id || activeBook.id || '').trim().toUpperCase();
+      const _openAltId = String((colMap.id && activeBook[colMap.id]) || activeBook.id || '').trim().toUpperCase();
+      const _openStore = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+      const _openLoc = (_openCid && _openStore[_openCid]) ? _openStore[_openCid] : ((_openAltId && _openStore[_openAltId]) ? _openStore[_openAltId] : {});
+      document.getElementById('dNotes').value = (_openLoc.notes !== undefined ? _openLoc.notes : (activeBook[colMap.notes] || ''));
       const rc = document.getElementById('dReadChk');
-      if (rc) rc.checked = ['1', 'true', 'read', 'yes'].includes(String(activeBook.consumed ?? '').trim().toLowerCase());
+      const _isReadVal = (_openLoc.consumed !== undefined) ? _openLoc.consumed : ((_openLoc.read !== undefined) ? _openLoc.read : ((_openLoc.is_read !== undefined) ? _openLoc.is_read : activeBook.consumed));
+      if (rc) rc.checked = ['1', 'true', 'read', 'yes'].includes(String(_isReadVal ?? '').trim().toLowerCase());
       const rd = document.getElementById('dReadDate');
-      if (rd) rd.value = activeBook.read_date || '';
+      if (rd) rd.value = (_openLoc.read_date !== undefined ? _openLoc.read_date : (activeBook.read_date || ''));
       _mobileRank = 0;
-      setMobileRank(Number(activeBook.rank_rating || 0));
+      const _savedRank = Number((_openLoc.rank_rating !== undefined ? _openLoc.rank_rating : (_openLoc.rank !== undefined ? _openLoc.rank : activeBook.rank_rating)) || 0);
+      setMobileRank(_savedRank);
       if (typeof refreshDetailVideoCard === 'function') refreshDetailVideoCard();
 
 
