@@ -5553,7 +5553,8 @@ function formatSuggestBadge(r) {
 
     const pct = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
     const _tk = (function(){ try { return localStorage.getItem('collectrek_theme_v1') || 'lcars'; } catch (_) { return 'lcars'; } })();
-    const _pal = (typeof _CT_PALETTES !== 'undefined' && _CT_PALETTES[_tk]) ? _CT_PALETTES[_tk] : { primary: '#FF9900', secondary: '#66CCFF' };
+    const _palMap = { lcars:{primary:'#FF9900',secondary:'#66CCFF'}, tos:{primary:'#E5B80B',secondary:'#4FA3FF'}, ds9:{primary:'#D4A373',secondary:'#7FA3CF'}, voy:{primary:'#66CCFF',secondary:'#9FBCE0'}, ent:{primary:'#3B82F6',secondary:'#F59E0B'} };
+    const _pal = _palMap[_tk] || _palMap.lcars;
     if (sum) sum.textContent = `${mode}: ${totalDone} / ${totalAll} (${pct}%) ? saved locally`;
     if (body) {
       const rows = Object.entries(bySeries).sort((a, b) => (b[1].done / b[1].total) - (a[1].done / a[1].total));
