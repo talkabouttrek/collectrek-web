@@ -4897,7 +4897,10 @@ function formatSuggestBadge(r) {
 
   function openCommendations() {
     document.getElementById('commOverlay').style.display = 'block';
-    loadCommendations();
+    const sum = document.getElementById('commSummary');
+    const body = document.getElementById('commBars');
+    if (sum) sum.textContent = 'Select parameters above and press ENGAGE.';
+    if (body) body.innerHTML = '';
   }
   function closeCommendations() {
     document.getElementById('commOverlay').style.display = 'none';
@@ -4969,28 +4972,7 @@ function formatSuggestBadge(r) {
     } catch (e) {}
   }
   function engageCommendationBars() {
-    playTngChirp();
-    playBarPowerUp();
-    const box = document.getElementById('commBars');
-    if (!box) return;
-    const bars = Array.from(box.querySelectorAll('.comm-bar-fill'));
-    if (!bars.length) {
-      loadCommendations();
-      return;
-    }
-    // Reset all bars to 0% instantly
-    bars.forEach(el => {
-      el.style.transition = 'none';
-      el.style.width = '0%';
-    });
-    // Force reflow, then animate them filling with a crisp stagger
-    void box.offsetWidth;
-    bars.forEach((el, idx) => {
-      el.style.transition = 'width 0.65s ease-out';
-      setTimeout(() => {
-        el.style.width = el.getAttribute('data-target') || '0%';
-      }, Math.min(idx * 22, 320));
-    });
+    loadCommendations();
   }
   function jumpFromCommendation(rawLabel, scope) {
     const label = String(rawLabel || '').trim();
@@ -5595,11 +5577,18 @@ function formatSuggestBadge(r) {
           return `<div style="display:grid;grid-template-columns:minmax(64px,110px) 1fr 82px;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #222938;font-size:0.82rem;">
             <strong style="color:${_pal.primary};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${lbl}">${lbl}</strong>
             <div style="width:100%;min-width:60px;height:10px;background:#1a2030;border-radius:99px;overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
-              <div style="width:${sp}%;height:100%;background:${sp === 100 ? '#33cc99' : _pal.secondary};border-radius:99px;transition:width 0.35s ease;"></div>
+              <div class="ct-log-fill" data-target="${sp}" style="width:0%;height:100%;background:${sp === 100 ? '#33cc99' : _pal.secondary};border-radius:99px;transition:width 0.65s ease-out;"></div>
             </div>
             <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;">${d.done}/${d.total} (${sp}%)</span>
           </div>`;
         }).join('') || '<div style="padding:14px;color:#9ca3af;">No matching entries yet.</div>';
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            body.querySelectorAll('.ct-log-fill').forEach(el => {
+              el.style.width = (el.getAttribute('data-target') || '0') + '%';
+            });
+          }, 40);
+        });
       }
     } catch (err) {
       const s = document.getElementById('commSummary');
