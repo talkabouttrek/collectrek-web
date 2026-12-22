@@ -2364,7 +2364,6 @@ def index():
 
       <button id="logsRowBtn" type="button" onclick="openCommendations()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;white-space:nowrap;">LOGS</button>
       <button id="settingsBtn" type="button" onclick="openSettings()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #CC99CC;background:#19101d;color:#CC99CC;white-space:nowrap;">SETTINGS</button>
-      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
 
 
       
@@ -5317,11 +5316,17 @@ function formatSuggestBadge(r) {
 
   function ctBulkApply(newStatus) {
     if (window._ctSelectedIds.size === 0) return;
-    const key = 'collectrek_pin';
+    const key = 'collectrek_local_v1';
     let store = {};
     try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
     window._ctSelectedIds.forEach(cid => {
-      store[cid] = Object.assign({}, store[cid] || {}, { status: newStatus });
+      const prev = store[cid] || {};
+      store[cid] = Object.assign({}, prev, { status: newStatus });
+      // Also update matching item in memory so statsBar refreshes instantly
+      if (typeof allItems !== 'undefined') {
+        const match = allItems.find(it => String(it[colMap.catalog_id] || it[colMap.id]) === String(cid) || String(it[colMap.id]) === String(cid));
+        if (match) match[colMap.status] = newStatus;
+      }
     });
     try { localStorage.setItem(key, JSON.stringify(store)); } catch (_) {}
     window._ctSelectedIds.clear();
