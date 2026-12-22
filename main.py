@@ -3121,7 +3121,7 @@ def index():
 
 
 
-        const _ctAllMerged = allItems.slice();
+        const _ctAllMerged = allItems.map(it => (typeof _ctApplyLocal === 'function' ? _ctApplyLocal(it) : it));
         const _ctIsWish = (v) => (typeof isItemWishlist === 'function' ? isItemWishlist(v) : ['wishlist','wishlisted','want'].includes((v || '').toString().trim().toLowerCase()));
         const ownedCnt = _ctAllMerged.filter(it => isItemOwned(it[colMap.status])).length;
         const wishCnt = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status])).length;
@@ -3501,79 +3501,30 @@ def index():
 
 
     async function saveDetailStatus(newStatus) {
-
-
       if (!activeBook) return;
+      const notes = (document.getElementById('dNotes') && document.getElementById('dNotes').value) || '';
+      const readEl = document.getElementById('dRead') || document.getElementById('dConsumed');
+      const consumed = readEl ? (readEl.checked ? 1 : 0) : (activeBook.consumed ? 1 : 0);
+      const readDateEl = document.getElementById('dReadDate');
+      const read_date = readDateEl ? readDateEl.value : (activeBook.read_date || '');
+      const rank_rating = Number(activeBook.rank_rating || 0);
 
-
-      /* PIN gate removed for 1.0 local mode */
-
-
-      const itemId = activeBook[colMap.id] || activeBook._rowid;
-
-
-      const notes = document.getElementById('dNotes').value;
-
-
-      const video_url = document.getElementById('dVideoUrl').value.trim();
-
-
-      const res = await fetch(`/api/item/${encodeURIComponent(itemId)}/status`, {
-
-
-        method: 'POST',
-
-
-        headers: { 'Content-Type': 'application/json' },
-
-
-        body: JSON.stringify({ pin: adminPin, status: newStatus, notes, video_url, consumed: (document.getElementById('dReadChk') && document.getElementById('dReadChk').checked) ? 1 : 0, read_date: document.getElementById('dReadDate') ? document.getElementById('dReadDate').value.trim() : '', rank_rating: (typeof _mobileRank === 'number') ? _mobileRank : 0 })
-
-
-      });
-
-
-      if (!res.ok) {
-
-
-        alert('Save failed — check your Admin PIN.');
-
-
-        return;
-
-
+      if (typeof _ctSetLocalEntry === 'function') {
+        _ctSetLocalEntry(activeBook, {
+          status: newStatus,
+          consumed: consumed,
+          read_date: read_date,
+          rank_rating: rank_rating,
+          notes: notes
+        });
       }
-
-
-      closeModal('detailModal');
-
-
-      loadItems();
-
-
+      activeBook[colMap.status] = newStatus;
+      activeBook.consumed = consumed;
+      activeBook.notes = notes;
+      activeBook.read_date = read_date;
+      if (typeof closeModal === 'function') closeModal('detailModal');
+      if (typeof loadItems === 'function') loadItems();
     }
-
-
-
-
-
-
-
-
-    const DEFAULT_SERIES_LIST = [
-
-
-      'TOS', 'TNG', 'DS9', 'VOY', 'ENT', 'DIS', 'PIC', 'SNW',
-
-
-      'LD', 'PRO', 'KEL', 'TAS', 'NF', 'SCE', 'MUL', 'REF', 'BIO', 'Scanned / Added'
-
-
-    ];
-
-
-
-
 
     function populateAddSeriesDropdown(selectedSeries = 'REF', selectedSub = '') {
 
@@ -5332,7 +5283,7 @@ function formatSuggestBadge(r) {
     try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
     window._ctSelectedIds.forEach(cid => {
       const prev = store[cid] || {};
-      store[cid] = Object.assign({}, prev, { status: newStatus });
+      store[cid] = Object.assign({}, prev, { status: newStatus, updated_at: new Date().toISOString() });
       // Also update matching item in memory so statsBar refreshes instantly
       if (typeof allItems !== 'undefined') {
         const match = allItems.find(it => String(it[colMap.catalog_id] || it[colMap.id]) === String(cid) || String(it[colMap.id]) === String(cid));
