@@ -2054,6 +2054,30 @@ def printable_checklist(
   }
 </style>
 
+
+
+<style id="ctBorgBarKiller">
+  html {
+    background: #0B0D13 !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+  }
+  body {
+    background: transparent !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    margin: 0 !important;
+    padding-bottom: 80px !important;
+  }
+  #results {
+    background: transparent !important;
+    border: none !important;
+  }
+  #suggestBox:empty {
+    display: none !important;
+  }
+</style>
+
 </head><body>
 
 <style>
@@ -5305,6 +5329,17 @@ function formatSuggestBadge(r) {
   window._ctBulkMode = false;
   window._ctSelectedIds = new Set();
 
+  function _ctExtractCardCid(card) {
+    if (!card) return '';
+    const txt = card.textContent || '';
+    const lb = txt.indexOf('[');
+    const rb = txt.indexOf(']', lb + 1);
+    if (lb !== -1 && rb !== -1 && (rb - lb) <= 18) {
+      return txt.slice(lb + 1, rb).trim().toUpperCase();
+    }
+    return (card.getAttribute('data-cid') || card.getAttribute('data-catalog-id') || '').trim().toUpperCase();
+  }
+
   function ctUpdateBulkUI() {
     const cnt = document.getElementById('ctBulkCount');
     if (cnt) cnt.textContent = window._ctSelectedIds.size + ' selected';
@@ -5317,7 +5352,8 @@ function formatSuggestBadge(r) {
     }
     document.querySelectorAll('.ct-bulk-chk').forEach(chk => {
       chk.style.display = window._ctBulkMode ? 'inline-block' : 'none';
-      chk.checked = window._ctSelectedIds.has(chk.getAttribute('data-cid'));
+      const cid = String(chk.getAttribute('data-cid') || '').trim().toUpperCase();
+      chk.checked = window._ctSelectedIds.has(cid);
     });
   }
 
@@ -5336,20 +5372,19 @@ function formatSuggestBadge(r) {
     }
     const container = document.getElementById('results');
     if (!container) return;
-    const cards = Array.from(container.children).filter(el => el.tagName === 'DIV');
-    cards.forEach((card, idx) => {
+    const cards = container.querySelectorAll('.card');
+    cards.forEach((card) => {
       if (card.querySelector('.ct-bulk-chk')) return;
-      const it = (typeof allItems !== 'undefined' && Array.isArray(allItems) && allItems[idx]) ? allItems[idx] : null;
-      if (!it) return;
-      const cid = String(it[colMap.catalog_id] || it.catalog_id || it[colMap.id] || it.id || '').trim();
+      const cid = _ctExtractCardCid(card);
       if (!cid) return;
+
       const chk = document.createElement('input');
       chk.type = 'checkbox';
       chk.className = 'ct-bulk-chk';
       chk.setAttribute('data-cid', cid);
       chk.checked = window._ctSelectedIds.has(cid);
       chk.style.cssText = (window._ctBulkMode ? 'display:inline-block;' : 'display:none;')
-        + 'width:20px;height:20px;accent-color:#66CCFF;margin-right:8px;flex-shrink:0;cursor:pointer;';
+        + 'width:22px;height:22px;accent-color:#66CCFF;margin-right:10px;flex-shrink:0;cursor:pointer;position:relative;z-index:10;';
       chk.addEventListener('click', (e) => {
         e.stopPropagation();
         if (chk.checked) window._ctSelectedIds.add(cid);
@@ -5362,7 +5397,7 @@ function formatSuggestBadge(r) {
 
   function ctSelectAllVisible() {
     document.querySelectorAll('.ct-bulk-chk').forEach(chk => {
-      const cid = chk.getAttribute('data-cid');
+      const cid = String(chk.getAttribute('data-cid') || '').trim().toUpperCase();
       if (cid) {
         chk.checked = true;
         window._ctSelectedIds.add(cid);
@@ -5376,13 +5411,16 @@ function formatSuggestBadge(r) {
     const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
     let store = {};
     try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
-    window._ctSelectedIds.forEach(cid => {
+    window._ctSelectedIds.forEach(rawCid => {
+      const cid = String(rawCid || '').trim().toUpperCase();
+      if (!cid) return;
       const prev = store[cid] || {};
       store[cid] = Object.assign({}, prev, { status: newStatus, updated_at: new Date().toISOString() });
-      // Also update matching item in memory so statsBar refreshes instantly
-      if (typeof allItems !== 'undefined') {
-        const match = allItems.find(it => String(it[colMap.catalog_id] || it[colMap.id]) === String(cid) || String(it[colMap.id]) === String(cid));
-        if (match) match[colMap.status] = newStatus;
+      if (typeof allItems !== 'undefined' && Array.isArray(allItems)) {
+        const match = allItems.find(it =>
+          String(it.catalog_id || (typeof colMap !== 'undefined' ? it[colMap.catalog_id] : '') || '').trim().toUpperCase() === cid
+        );
+        if (match && typeof colMap !== 'undefined') match[colMap.status] = newStatus;
       }
     });
     try { localStorage.setItem(key, JSON.stringify(store)); } catch (_) {}
@@ -5392,7 +5430,6 @@ function formatSuggestBadge(r) {
     if (typeof loadItems === 'function') loadItems();
     else location.reload();
   }
-
 
 
   // CT_JUMP_TOP: show floating ? TOP pill after scrolling down
