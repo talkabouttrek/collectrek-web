@@ -5574,10 +5574,8 @@ function formatSuggestBadge(r) {
     voy:   { primary: '#66CCFF', secondary: '#9FBCE0', tertiary: '#A78BFA', bg: '#080C14', panel: '#101827' },
     ent:   { primary: '#3B82F6', secondary: '#F59E0B', tertiary: '#94A3B8', bg: '#090D16', panel: '#111827' }
   };
-  const _origCtApplyTheme = (typeof _ctApplyTheme === 'function') ? _ctApplyTheme : null;
   function _ctApplyTheme(key) {
     const pal = _CT_PALETTES[key] || _CT_PALETTES.lcars;
-    if (_origCtApplyTheme) { try { _origCtApplyTheme(key); } catch (_) {} }
     let st = document.getElementById('ctThemeStyle');
     if (!st) {
       st = document.createElement('style');
@@ -5597,7 +5595,11 @@ function formatSuggestBadge(r) {
       #settingsBtn { border-color: ${pal.tertiary} !important; color: ${pal.tertiary} !important; }
       #statsBar { color: ${pal.primary} !important; }
       #ctBulkBar { border-top-color: ${pal.secondary} !important; }
-      #ctReadmeOverlay > div { border-color: ${pal.secondary} !important; }
+      #ctReadmeOverlay > div, #settingsOverlay > div { border-color: ${pal.secondary} !important; background: ${pal.bg} !important; }
+      header { border-bottom-color: ${pal.primary} !important; }
+      .item-card, .card { background-color: ${pal.panel} !important; border-color: ${pal.secondary}44 !important; }
+      #ctVolSlider { accent-color: ${pal.primary} !important; }
+      #ctVolLabel { color: ${pal.primary} !important; }
     `;
     document.querySelectorAll('#ctThemeGrid button').forEach(btn => {
       const active = btn.getAttribute('data-theme') === key;
