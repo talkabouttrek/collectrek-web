@@ -5318,6 +5318,19 @@ function formatSuggestBadge(r) {
     setInterval(_ctUpdateJumpTop, 400);
   })();
 
+
+
+  function openCtReadme() {
+    const s = document.getElementById('settingsOverlay');
+    if (s) s.style.display = 'none';
+    const el = document.getElementById('ctReadmeOverlay');
+    if (el) el.style.display = 'flex';
+  }
+  function closeCtReadme() {
+    const el = document.getElementById('ctReadmeOverlay');
+    if (el) el.style.display = 'none';
+  }
+
 </script>
 
 
@@ -5350,6 +5363,12 @@ function formatSuggestBadge(r) {
       </div>
     </div>
 
+    
+    <button id="ctReadmeBtn" type="button" onclick="openCtReadme()"
+      style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:10px 14px;margin-bottom:10px;border-radius:10px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;font-weight:900;font-size:0.82rem;letter-spacing:0.05em;cursor:pointer;">
+      &#128214; READ ME / FIELD GUIDE
+    </button>
+
     <a id="ctSettingsKofi" href="https://ko-fi.com/talkabouttrek" target="_blank" rel="noopener noreferrer"
        style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:900;font-size:0.82rem;text-decoration:none;letter-spacing:0.04em;">
       &#9749; SUPPORT COLLECTREK &amp; TALK ABOUT TREK
@@ -5376,6 +5395,64 @@ function formatSuggestBadge(r) {
   style="display:none;position:fixed;right:14px;bottom:18px;z-index:9990;padding:8px 12px;border-radius:999px;border:1.5px solid #FF9900;background:rgba(11,13,19,0.92);color:#FF9900;font-weight:900;font-size:0.74rem;letter-spacing:0.06em;box-shadow:0 4px 16px rgba(0,0,0,0.65);cursor:pointer;backdrop-filter:blur(4px);transition:opacity 0.2s ease,bottom 0.2s ease;">
   &#9650; TOP
 </button>
+
+
+
+<div id="ctReadmeOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(5,7,12,0.92);align-items:center;justify-content:center;padding:14px;">
+  <div style="width:100%;max-width:520px;max-height:86vh;display:flex;flex-direction:column;background:#0B0D13;border:2px solid #66CCFF;border-radius:14px;box-shadow:0 14px 42px rgba(0,0,0,0.85);font-family:system-ui,-apple-system,sans-serif;color:#e5e7eb;overflow:hidden;">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #2b3242;background:#0f1420;">
+      <div style="font-weight:900;font-size:0.95rem;letter-spacing:0.08em;color:#66CCFF;">COLLECTREK &mdash; FIELD GUIDE</div>
+      <button type="button" onclick="closeCtReadme()" style="padding:5px 10px;border-radius:7px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;cursor:pointer;">&#10005;</button>
+    </div>
+
+    <div style="padding:14px 16px;overflow-y:auto;font-size:0.82rem;line-height:1.48;display:flex;flex-direction:column;gap:12px;">
+      <div style="padding:10px 12px;border-radius:10px;background:#121622;border-left:3px solid #FF9900;">
+        <div style="font-weight:900;color:#FF9900;margin-bottom:4px;">HOW COLLECTREK WORKS</div>
+        Everyone starts with the same <strong>1,004-book Master Catalog</strong> &mdash; completely clean (<strong>0 Owned / 0 Wishlist</strong>). There are no logins, no passwords, and no Section 31 surveillance: everything you mark saves <strong>locally on your own device</strong> using browser storage.
+        <div style="color:#9ca3af;font-style:italic;margin-top:4px;">(Remember: Ferengi Rule of Acquisition #125 &mdash; you can&rsquo;t make a deal if you&rsquo;re dead, and you can&rsquo;t track your shelf if you forget to back it up.)</div>
+      </div>
+
+      <div style="padding:10px 12px;border-radius:10px;background:#121622;border:1px solid #273042;">
+        <div style="font-weight:900;color:#66CCFF;margin-bottom:6px;">CONTROLS &amp; FEATURES</div>
+        <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;">
+          <li><strong>3-State Tracking:</strong> Every book starts <em>Unmarked</em>. Tap any book to mark it <strong>Owned</strong>, add it to your <strong>Wishlist</strong>, or hit <strong>Clear</strong> to unmark it. You can also check off <strong>Read</strong> and add personal notes.</li>
+          <li><strong>SELECT (Bulk Mode):</strong> Tap <strong>SELECT</strong> in the filter row to put checkboxes on every visible book. Use <strong>ALL</strong> to grab an entire filtered series at once, then mark them <strong>OWNED</strong>, <strong>WISHLIST</strong>, or <strong>CLEAR</strong> in one tap.</li>
+          <li><strong>LOGS (Commendations):</strong> Your LCARS progress report across series and eras. Check your read/collected counts &mdash; and use <strong>EXPORT / IMPORT BACKUP</strong> inside Logs to save a JSON file of your collection before switching phones or clearing browser history.</li>
+          <li><strong>SETTINGS:</strong> Switch between era color themes (<strong>TNG, TOS, DS9, VOY, ENT</strong>), adjust or mute LCARS sound effects, or open this Field Guide anytime.</li>
+          <li><strong>Barcode Scanner:</strong> Use the camera scan option to look up ISBNs/UPCs and jump straight to a book &mdash; faster than a Borg cube locking onto a freighter.</li>
+        </ul>
+      </div>
+
+      <div style="padding:10px 12px;border-radius:10px;background:#121622;border:1px solid #273042;">
+        <div style="font-weight:900;color:#CC99CC;margin-bottom:6px;">SERIES ABBREVIATIONS DECODER</div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;font-size:0.78rem;">
+          <div><strong style="color:#FF9900;">TOS</strong> &mdash; The Original Series</div>
+          <div><strong style="color:#FF9900;">TAS</strong> &mdash; The Animated Series</div>
+          <div><strong style="color:#FF9900;">TNG</strong> &mdash; The Next Generation</div>
+          <div><strong style="color:#FF9900;">DS9</strong> &mdash; Deep Space Nine</div>
+          <div><strong style="color:#FF9900;">VOY</strong> &mdash; Voyager</div>
+          <div><strong style="color:#FF9900;">ENT</strong> &mdash; Enterprise</div>
+          <div><strong style="color:#FF9900;">TTN</strong> &mdash; Star Trek: Titan</div>
+          <div><strong style="color:#FF9900;">VAN</strong> &mdash; Vanguard</div>
+          <div><strong style="color:#FF9900;">SCE</strong> &mdash; Corps of Engineers</div>
+          <div><strong style="color:#FF9900;">NF</strong> &mdash; New Frontier</div>
+          <div><strong style="color:#FF9900;">DIS/DSC</strong> &mdash; Discovery</div>
+          <div><strong style="color:#FF9900;">PIC</strong> &mdash; Picard</div>
+          <div><strong style="color:#FF9900;">LD/LOW</strong> &mdash; Lower Decks</div>
+          <div><strong style="color:#FF9900;">PRO</strong> &mdash; Prodigy</div>
+          <div><strong style="color:#FF9900;">SNW</strong> &mdash; Strange New Worlds</div>
+          <div><strong style="color:#FF9900;">REF</strong> &mdash; Reference &amp; Non-Fiction</div>
+        </div>
+      </div>
+
+      <div style="padding:10px 12px;border-radius:10px;background:#1a1306;border:1px solid #FF9900;font-size:0.78rem;">
+        <div style="font-weight:900;color:#FF9900;margin-bottom:3px;">BACKUPS &amp; TIPS</div>
+        Because your collection lives in your browser&rsquo;s <code>localStorage</code>, clearing site data or switching devices starts fresh &mdash; unless you export a backup first. Make it a habit after big book hauls (and remember: resistance to backing up your data is futile).
+        <div style="margin-top:6px;color:#d1d5db;">Built for <strong>Talk About Trek</strong> viewers &amp; Star Trek book collectors. Live long and prosper! &#128406;</div>
+      </div>
+    </div>
+  </div>
+</div>
 
 </body>
 
