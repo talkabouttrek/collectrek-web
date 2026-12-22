@@ -5696,6 +5696,105 @@ function formatSuggestBadge(r) {
 
 
 
+  // CT_CASCADING_FILTERS: narrow Sub-Series, Author, and Cover Artist options to match upstream picks
+  (function() {
+    function getField(it, keys) {
+      const cm = (typeof colMap !== 'undefined' && colMap) ? colMap : {};
+      for (const k of keys) {
+        const mapped = cm[k];
+        if (mapped && it[mapped] !== undefined && it[mapped] !== null && String(it[mapped]).trim() !== '') {
+          return String(it[mapped]).trim();
+        }
+        if (it[k] !== undefined && it[k] !== null && String(it[k]).trim() !== '') {
+          return String(it[k]).trim();
+        }
+      }
+      return '';
+    }
+
+    function fillSelect(sel, values, defaultLabel, keepValue) {
+      if (!sel) return '';
+      const sorted = Array.from(values).sort((a, b) => a.localeCompare(b));
+      const validKeep = keepValue && sorted.includes(keepValue) ? keepValue : '';
+      sel.innerHTML = `<option value="">${defaultLabel}</option>` +
+        sorted.map(v => `<option value="${v.replace(/"/g, '&quot;')}">${v}</option>`).join('');
+      sel.value = validKeep;
+      return validKeep;
+    }
+
+    window.ctSyncCascadingFilters = function() {
+      try {
+        const source = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length > 0)
+          ? _ctAllMerged
+          : ((typeof allItems !== 'undefined' && Array.isArray(allItems)) ? allItems : []);
+        if (!source.length) return;
+
+        const sf = document.getElementById('seriesFilter');
+        const subf = document.getElementById('subSeriesFilter');
+        const af = document.getElementById('authorFilter');
+        const artf = document.getElementById('artistFilter');
+        if (!sf || !subf || !af || !artf) return;
+
+        const selSeries = sf.value || '';
+        // Leave special video view untouched
+        if (selSeries === 'Talk About Trek Videos') return;
+
+        // 1. Filter by Series
+        let pool = selSeries
+          ? source.filter(it => getField(it, ['series', 'series_era']) === selSeries)
+          : source;
+
+        // 2. Narrow Sub-Series options based on Series
+        const subSet = new Set();
+        pool.forEach(it => {
+          const v = getField(it, ['sub_category', 'parent_set', 'sub_series']);
+          if (v) subSet.add(v);
+        });
+        const activeSub = fillSelect(subf, subSet, subSet.size ? 'All Sub-Series' : 'No Sub-Series', subf.value);
+        subf.disabled = subSet.size === 0;
+
+        // Filter pool by Sub-Series
+        if (activeSub) {
+          pool = pool.filter(it => getField(it, ['sub_category', 'parent_set', 'sub_series']) === activeSub);
+        }
+
+        // 3. Narrow Author options based on Series + Sub-Series
+        const authSet = new Set();
+        pool.forEach(it => {
+          const v = getField(it, ['creator', 'author']);
+          if (v) authSet.add(v);
+        });
+        const activeAuth = fillSelect(af, authSet, 'All Authors', af.value);
+
+        // Filter pool by Author
+        if (activeAuth) {
+          pool = pool.filter(it => getField(it, ['creator', 'author']) === activeAuth);
+        }
+
+        // 4. Narrow Cover Artist options based on Series + Sub-Series + Author
+        const artSet = new Set();
+        pool.forEach(it => {
+          const v = getField(it, ['cover_artist']);
+          if (v) artSet.add(v);
+        });
+        fillSelect(artf, artSet, 'All Cover Artists', artf.value);
+      } catch (_) {}
+    };
+
+    function wireCascading() {
+      const ids = ['seriesFilter', 'subSeriesFilter', 'authorFilter', 'artistFilter'];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && !el._ctCascadeWired) {
+          el._ctCascadeWired = true;
+          el.addEventListener('change', () => setTimeout(window.ctSyncCascadingFilters, 30));
+        }
+      });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireCascading);
+    else wireCascading();
+  })();
+
   // CT_AUTO_WELCOME: open the CollecTrek 1.0 Welcome/README banner on a fresh device's first visit
   (function() {
     const KEY = 'collectrek_seen_welcome_v1';
