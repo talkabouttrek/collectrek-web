@@ -5521,7 +5521,7 @@ function formatSuggestBadge(r) {
   // CT_LOCAL_COMMENDATIONS: compute LOGS / Commendations strictly from localStorage
   async function loadCommendations() {
     const sum = document.getElementById('commSummary') || document.querySelector('#commOverlay .comm-summary');
-    const body = document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
+    const body = document.getElementById('commBars') || document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
     const _rawLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
     const localMap = {};
     Object.keys(_rawLocal || {}).forEach(k => { localMap[String(k).trim().toUpperCase()] = _rawLocal[k]; });
