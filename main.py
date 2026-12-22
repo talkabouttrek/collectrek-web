@@ -2444,6 +2444,27 @@ def index():
     padding: 0 !important;
     min-height: 0 !important;
   }
+
+  /* Compact Print & Scan buttons on narrow phone screens only (tablet/desktop unchanged) */
+  @media (max-width: 600px) {
+    header button,
+    header a,
+    #scanBtn,
+    #printBtn,
+    button[onclick*="print" i],
+    button[onclick*="scan" i],
+    a[href*="print" i] {
+      font-size: 0.70rem !important;
+      padding: 5px 8px !important;
+      letter-spacing: 0.02em !important;
+      white-space: nowrap !important;
+    }
+    header {
+      gap: 6px !important;
+      padding: 8px 10px !important;
+      flex-wrap: wrap !important;
+    }
+  }
 </style>
 
 </head>
