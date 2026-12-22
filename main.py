@@ -5453,7 +5453,32 @@ function formatSuggestBadge(r) {
     ctUpdateBulkUI();
   }
 
-  function ctBulkApply(newStatus) {
+  function ctBulkMarkRead(isRead) {
+  if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
+  if (window._ctSelectedIds.size === 0) return;
+  const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
+  let store = {};
+  try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
+  window._ctSelectedIds.forEach(rawCid => {
+    const cid = String(rawCid || '').trim().toUpperCase();
+    if (!cid) return;
+    const prev = store[cid] || {};
+    store[cid] = Object.assign({}, prev, {
+      consumed: isRead ? 1 : 0,
+      read: isRead ? 1 : 0,
+      is_read: isRead ? 1 : 0,
+      updated_at: new Date().toISOString()
+    });
+  });
+  try { localStorage.setItem(key, JSON.stringify(store)); } catch (_) {}
+  window._ctSelectedIds.clear();
+  window._ctBulkMode = false;
+  if (typeof ctUpdateBulkUI === 'function') ctUpdateBulkUI();
+  if (typeof loadItems === 'function') loadItems();
+  else location.reload();
+}
+
+function ctBulkApply(newStatus) {
     if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     if (window._ctSelectedIds.size === 0) return;
     const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
@@ -5861,6 +5886,7 @@ function formatSuggestBadge(r) {
   <div style="display:flex;gap:6px;flex-wrap:wrap;">
     <button type="button" onclick="ctSelectAllVisible()" style="padding:7px 10px;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;font-weight:800;font-size:0.76rem;cursor:pointer;">ALL</button>
     <button type="button" onclick="ctBulkApply('Owned')" style="padding:7px 11px;border-radius:8px;border:1px solid #7FA3CF;background:#102233;color:#9FBCE0;font-weight:800;font-size:0.76rem;cursor:pointer;">OWNED</button>
+    <button type="button" onclick="ctBulkMarkRead(true)" style="padding:7px 11px;border-radius:8px;border:1px solid #33cc99;background:#0a2219;color:#33cc99;font-weight:800;font-size:0.76rem;cursor:pointer;">READ</button>
     <button type="button" onclick="ctBulkApply('Wishlist')" style="padding:7px 11px;border-radius:8px;border:1px solid #D99B52;background:#241908;color:#E2B475;font-weight:800;font-size:0.76rem;cursor:pointer;">WISHLIST</button>
     <button type="button" onclick="ctBulkApply('')" style="padding:7px 11px;border-radius:8px;border:1px solid #4b5563;background:#141821;color:#9ca3af;font-weight:800;font-size:0.76rem;cursor:pointer;">CLEAR</button>
     <button type="button" onclick="ctToggleBulkMode(false)" style="padding:7px 10px;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.76rem;cursor:pointer;">DONE</button>
