@@ -4909,7 +4909,10 @@ function formatSuggestBadge(r) {
     _commState.mode = m;
     document.getElementById('cModeCollected').classList.toggle('active', m === 'COLLECTED');
     document.getElementById('cModeRead').classList.toggle('active', m === 'READ');
-    loadCommendations();
+    const _s = document.getElementById('commSummary');
+    const _b = document.getElementById('commBars');
+    if (_s) _s.textContent = 'Parameters updated ? press ENGAGE.';
+    if (_b) _b.innerHTML = '';
   }
   function syncCommAuthorSeriesOptions() {
     const dst = document.getElementById('commAuthorSeriesFilter');
@@ -4935,14 +4938,20 @@ function formatSuggestBadge(r) {
     document.querySelectorAll('#commCard [data-scope]').forEach(el => {
       el.classList.toggle('active', el.getAttribute('data-scope') === s);
     });
-    loadCommendations();
+    const _s = document.getElementById('commSummary');
+    const _b = document.getElementById('commBars');
+    if (_s) _s.textContent = 'Parameters updated ? press ENGAGE.';
+    if (_b) _b.innerHTML = '';
   }
   function setCommSort(so) {
     _commState.sort = so;
     document.querySelectorAll('#commCard [data-sort]').forEach(el => {
       el.classList.toggle('active', el.getAttribute('data-sort') === so);
     });
-    loadCommendations();
+    const _s = document.getElementById('commSummary');
+    const _b = document.getElementById('commBars');
+    if (_s) _s.textContent = 'Parameters updated ? press ENGAGE.';
+    if (_b) _b.innerHTML = '';
   }
   const _engageSfx = new Audio('/static/sounds/computer_ds9_ops_button_1.mp3');
   _engageSfx.volume = 0.08;
