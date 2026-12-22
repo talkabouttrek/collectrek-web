@@ -2424,8 +2424,7 @@ def index():
 
 <style id="ctBorgBarKillerLive">
   html, body {
-    background: #0B0D13 !important;
-    background-color: #0B0D13 !important;
+    background-color: #0B0D13;
     background-image: none !important;
     min-height: 100vh !important;
     min-height: 100dvh !important;
@@ -5502,7 +5501,9 @@ function formatSuggestBadge(r) {
   async function loadCommendations() {
     const sum = document.getElementById('commSummary') || document.querySelector('#commOverlay .comm-summary');
     const body = document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
-    const localMap = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+    const _rawLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+    const localMap = {};
+    Object.keys(_rawLocal || {}).forEach(k => { localMap[String(k).trim().toUpperCase()] = _rawLocal[k]; });
     const items = (typeof allItems !== 'undefined' && Array.isArray(allItems) && allItems.length > 0)
       ? allItems
       : [];
@@ -5512,7 +5513,7 @@ function formatSuggestBadge(r) {
     let totalAll = items.length;
 
     items.forEach(it => {
-      const cid = String(it.catalog_id || it.id || '').trim();
+      const cid = String(it.catalog_id || it.id || '').trim().toUpperCase();
       const loc = localMap[cid] || {};
       const st = String(loc.status || it.status || '').toLowerCase();
       const isOwned = ['owned', 'have', 'collected', 'yes', '1', 'true'].includes(st);
@@ -5601,6 +5602,23 @@ function formatSuggestBadge(r) {
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach);
     else attach();
+  })();
+
+
+
+  // CT_AUTO_WELCOME: open the CollecTrek 1.0 Welcome/README banner on a fresh device's first visit
+  (function() {
+    const KEY = 'collectrek_seen_welcome_v1';
+    const showOnce = () => {
+      try {
+        if (!localStorage.getItem(KEY) && typeof openCtReadme === 'function') {
+          openCtReadme();
+          localStorage.setItem(KEY, '1');
+        }
+      } catch (_) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(showOnce, 450));
+    else setTimeout(showOnce, 450);
   })();
 
 </script>
