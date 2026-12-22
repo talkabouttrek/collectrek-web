@@ -5316,7 +5316,7 @@ function formatSuggestBadge(r) {
 
   function ctBulkApply(newStatus) {
     if (window._ctSelectedIds.size === 0) return;
-    const key = 'collectrek_local_v1';
+    const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
     let store = {};
     try { store = JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { store = {}; }
     window._ctSelectedIds.forEach(cid => {
