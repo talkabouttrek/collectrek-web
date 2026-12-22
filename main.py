@@ -4981,6 +4981,14 @@ function formatSuggestBadge(r) {
     } catch (e) {}
   }
   function engageCommendationBars() {
+    try {
+      const vol = (typeof window._ctSfxVol === 'number') ? window._ctSfxVol : 0.35;
+      if (vol > 0 && typeof _engageSfx !== 'undefined') {
+        _engageSfx.currentTime = 0;
+        _engageSfx.volume = Math.max(0, Math.min(1, vol));
+        _engageSfx.play().catch(() => {});
+      }
+    } catch (_) {}
     loadCommendations();
   }
   function jumpFromCommendation(rawLabel, scope) {
