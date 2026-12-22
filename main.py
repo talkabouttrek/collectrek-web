@@ -5314,6 +5314,17 @@ function formatSuggestBadge(r) {
     });
   }
 
+  function ctSelectAllVisible() {
+    document.querySelectorAll('.ct-bulk-chk').forEach(chk => {
+      const cid = chk.getAttribute('data-cid');
+      if (cid) {
+        chk.checked = true;
+        window._ctSelectedIds.add(cid);
+      }
+    });
+    ctUpdateBulkUI();
+  }
+
   function ctBulkApply(newStatus) {
     if (window._ctSelectedIds.size === 0) return;
     const key = (typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'collectrek_local_v1');
@@ -5380,6 +5391,7 @@ function formatSuggestBadge(r) {
 <div id="ctBulkBar" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:9995;background:#0B0D13;border-top:2px solid #66CCFF;padding:10px 12px;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;box-shadow:0 -8px 24px rgba(0,0,0,0.75);font-family:system-ui,-apple-system,sans-serif;">
   <div id="ctBulkCount" style="color:#66CCFF;font-weight:900;font-size:0.82rem;white-space:nowrap;">0 selected</div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;">
+    <button type="button" onclick="ctSelectAllVisible()" style="padding:7px 10px;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;font-weight:800;font-size:0.76rem;cursor:pointer;">ALL</button>
     <button type="button" onclick="ctBulkApply('Owned')" style="padding:7px 11px;border-radius:8px;border:1px solid #7FA3CF;background:#102233;color:#9FBCE0;font-weight:800;font-size:0.76rem;cursor:pointer;">OWNED</button>
     <button type="button" onclick="ctBulkApply('Wishlist')" style="padding:7px 11px;border-radius:8px;border:1px solid #D99B52;background:#241908;color:#E2B475;font-weight:800;font-size:0.76rem;cursor:pointer;">WISHLIST</button>
     <button type="button" onclick="ctBulkApply('')" style="padding:7px 11px;border-radius:8px;border:1px solid #4b5563;background:#141821;color:#9ca3af;font-weight:800;font-size:0.76rem;cursor:pointer;">CLEAR</button>
