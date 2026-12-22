@@ -5358,7 +5358,7 @@ function formatSuggestBadge(r) {
     voy:   { primary: '#4FA8FF', secondary: '#FF9966', accent: '#99CCFF', bg: '#080D14', card: '#0F1824' },
     ent:   { primary: '#60A5FA', secondary: '#94A3B8', accent: '#F59E0B', bg: '#0A0E14', card: '#121822' }
   };
-  function _ctApplyTheme(key) {
+  function _ctApplyTheme(key) { return;
     const t = _CT_THEMES[key] || _CT_THEMES.lcars;
     let st = document.getElementById('ctThemeStyle');
     if (!st) {
@@ -5625,7 +5625,7 @@ function ctBulkApply(newStatus) {
         const loc = localMap[cid] || {};
         const st = String(loc.status || getVal(it, 'status') || '').toLowerCase();
         const isOwned = ['owned', 'have', 'collected', 'yes', '1', 'true'].includes(st);
-        const isRead = Number(loc.consumed !== undefined ? loc.consumed : (getVal(it, 'consumed') || 0)) === 1;
+        const _rv = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : ((loc.is_read !== undefined) ? loc.is_read : getVal(it, 'consumed'))); const isRead = ['1', 'true', 'read', 'yes'].includes(String(_rv ?? '').trim().toLowerCase());
         const done = (mode === 'READ') ? isRead : isOwned;
         if (done) totalDone++;
 
@@ -5692,7 +5692,7 @@ function ctBulkApply(newStatus) {
     voy:   { primary: '#38BDF8', secondary: '#818CF8', tertiary: '#2DD4BF', bg: '#071422', panel: '#0D2136' },
     ent:   { primary: '#60A5FA', secondary: '#F59E0B', tertiary: '#94A3B8', bg: '#0C141F', panel: '#152233' }
   };
-  function _ctApplyTheme(key) {
+  function _ctApplyTheme(key) { return;
     const pal = _CT_PALETTES[key] || _CT_PALETTES.lcars;
     let st = document.getElementById('ctThemeStyle');
     if (!st) {
@@ -5890,7 +5890,7 @@ function ctBulkApply(newStatus) {
     
     <div style="margin-bottom:16px;padding:12px;border-radius:10px;background:#121622;border:1px solid #273042;">
       <div style="font-weight:800;font-size:0.82rem;letter-spacing:0.04em;color:#66CCFF;margin-bottom:8px;">COLOR THEME</div>
-      <div id="ctThemeGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+      <div id="ctThemeGrid" style="display:none !important;" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
         <button type="button" data-theme="lcars" onclick="ctSetTheme('lcars')" style="padding:7px 4px;border-radius:7px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.75rem;cursor:pointer;">TNG</button>
         <button type="button" data-theme="tos" onclick="ctSetTheme('tos')" style="padding:7px 4px;border-radius:7px;border:1px solid #D4AF37;background:#1b1705;color:#D4AF37;font-weight:800;font-size:0.75rem;cursor:pointer;">TOS</button>
         <button type="button" data-theme="ds9" onclick="ctSetTheme('ds9')" style="padding:7px 4px;border-radius:7px;border:1px solid #E67E22;background:#1d1007;color:#E67E22;font-weight:800;font-size:0.75rem;cursor:pointer;">DS9</button>
