@@ -5562,12 +5562,12 @@ function formatSuggestBadge(r) {
 
         let label = 'OTHER';
         if (scope === 'SUBSERIES') {
-          label = String(getVal(it, 'sub_series') || getVal(it, 'subseries') || '').trim() || 'Standalone';
+          label = String(getVal(it, 'sub_category') || getVal(it, 'parent_set') || getVal(it, 'sub_series') || '').trim() || 'Standalone';
         } else if (scope === 'DECADE') {
           const yr = String(getVal(it, 'pub_date') || getVal(it, 'year') || '').match(/\d{4}/);
           label = yr ? (yr[0].slice(0, 3) + '0s') : 'Unknown';
         } else if (scope === 'AUTHORS') {
-          label = String(getVal(it, 'author') || getVal(it, 'authors') || '').trim() || 'Unknown';
+          label = String(getVal(it, 'creator') || getVal(it, 'author') || getVal(it, 'authors') || '').trim() || 'Unknown';
         } else {
           label = String(getVal(it, 'series') || getVal(it, 'series_name') || (cid.includes('-') ? cid.split('-')[0] : '') || 'OTHER').trim() || 'OTHER';
         }
