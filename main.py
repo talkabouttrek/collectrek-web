@@ -430,7 +430,7 @@ def query_filtered_items(
     elif view == "wishlist":
 
 
-        where.append(f"{st_col} NOT IN ('owned', 'yes', '1', 'true', 'have')")
+        where.append(f"{st_col} IN ('wishlist', 'wishlisted', 'want')")
 
 
 
@@ -2542,6 +2542,7 @@ def index():
 
 
         <button class="primary" style="flex:1;" onclick="saveDetailStatus('Wishlist')">Mark Wishlist</button>
+        <button type="button" style="padding:0 12px;border-radius:8px;border:1px solid #4b5563;background:#141821;color:#9ca3af;font-weight:700;cursor:pointer;" onclick="saveDetailStatus('')">Clear</button>
 
 
       </div>
@@ -2894,6 +2895,12 @@ def index():
 
 
 
+
+    
+    function isItemWishlist(statusVal) {
+      const s = (statusVal || '').toString().trim().toLowerCase();
+      return ['wishlist', 'wishlisted', 'want'].includes(s);
+    }
 
     function isItemOwned(statusVal) {
 
@@ -5105,7 +5112,7 @@ function formatSuggestBadge(r) {
     const local = _ctLoadLocal()[_ctKey(item)];
     if (!local) return item;
     return Object.assign({}, item, {
-      status: local.status !== undefined ? local.status : 'Wishlist',
+      status: local.status !== undefined ? local.status : '',
       consumed: local.consumed !== undefined ? local.consumed : 0,
       read_date: local.read_date !== undefined ? local.read_date : item.read_date,
       rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
@@ -5117,7 +5124,7 @@ function formatSuggestBadge(r) {
     if (!k) return;
     const map = _ctLoadLocal();
     map[k] = {
-      status: data.status || 'Wishlist',
+      status: data.status || '',
       consumed: data.consumed ? 1 : 0,
       read_date: data.read_date || '',
       rank_rating: Number(data.rank_rating || 0),
