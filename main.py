@@ -5521,54 +5521,86 @@ function formatSuggestBadge(r) {
 
 
 
-  // CT_LOCAL_COMMENDATIONS: compute LOGS / Commendations strictly from localStorage
+  // CT_LOCAL_COMMENDATIONS: compute LOGS / Commendations strictly from localStorage + colMap
   async function loadCommendations() {
     try {
-    const sum = document.getElementById('commSummary') || document.querySelector('#commOverlay .comm-summary');
-    const body = document.getElementById('commBars') || document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
-    const _rawLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
-    const localMap = {};
-    Object.keys(_rawLocal || {}).forEach(k => { localMap[String(k).trim().toUpperCase()] = _rawLocal[k]; });
-    const items = (typeof allItems !== 'undefined' && Array.isArray(allItems) && allItems.length > 0)
-      ? allItems
-      : [];
-    const mode = (typeof _commState !== 'undefined' && _commState.mode) ? _commState.mode : 'COLLECTED';
-    const bySeries = {};
-    let totalDone = 0;
-    let totalAll = items.length;
+      const sum = document.getElementById('commSummary');
+      const body = document.getElementById('commBars');
+      const _rawLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+      const localMap = {};
+      Object.keys(_rawLocal || {}).forEach(k => { localMap[String(k).trim().toUpperCase()] = _rawLocal[k]; });
 
-    items.forEach(it => {
-      const cid = String(it.catalog_id || it.id || '').trim().toUpperCase();
-      const loc = localMap[cid] || {};
-      const st = String(loc.status || it.status || '').toLowerCase();
-      const isOwned = ['owned', 'have', 'collected', 'yes', '1', 'true'].includes(st);
-      const isRead = Number(loc.consumed || it.consumed || 0) === 1;
-      const done = (mode === 'READ') ? isRead : isOwned;
-      if (done) totalDone++;
-      const s = String(it.series || it.series_code || 'OTHER').trim() || 'OTHER';
-      if (!bySeries[s]) bySeries[s] = { done: 0, total: 0 };
-      bySeries[s].total++;
-      if (done) bySeries[s].done++;
-    });
+      const cm = (typeof colMap !== 'undefined' && colMap) ? colMap : {};
+      const source = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length > 0)
+        ? _ctAllMerged
+        : ((typeof allItems !== 'undefined' && Array.isArray(allItems)) ? allItems : []);
 
-    const pct = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
-    const _tk = (function(){ try { return localStorage.getItem('collectrek_theme_v1') || 'lcars'; } catch (_) { return 'lcars'; } })();
-    const _palMap = { lcars:{primary:'#FF9900',secondary:'#66CCFF'}, tos:{primary:'#E5B80B',secondary:'#4FA3FF'}, ds9:{primary:'#D4A373',secondary:'#7FA3CF'}, voy:{primary:'#66CCFF',secondary:'#9FBCE0'}, ent:{primary:'#3B82F6',secondary:'#F59E0B'} };
-    const _pal = _palMap[_tk] || _palMap.lcars;
-    if (sum) sum.textContent = `${mode}: ${totalDone} / ${totalAll} (${pct}%) ? saved locally`;
-    if (body) {
-      const rows = Object.entries(bySeries).sort((a, b) => (b[1].done / b[1].total) - (a[1].done / a[1].total));
-      body.innerHTML = rows.map(([s, d]) => {
-        const sp = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
-        return `<div style="display:grid;grid-template-columns:56px 1fr 82px;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid #222938;font-size:0.82rem;">
-          <strong style="color:${_pal.primary};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${s}</strong>
-          <div style="width:100%;min-width:60px;height:10px;background:#1a2030;border-radius:99px;overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
-            <div style="width:${sp}%;height:100%;background:${sp === 100 ? '#33cc99' : _pal.secondary};border-radius:99px;transition:width 0.35s ease;"></div>
-          </div>
-          <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;">${d.done}/${d.total} (${sp}%)</span>
-        </div>`;
-      }).join('') || '<div style="padding:14px;color:#9ca3af;">No books marked yet.</div>';
-    }
+      const getVal = (it, key) => {
+        if (!it) return '';
+        if (Array.isArray(it)) {
+          const idx = cm[key];
+          return (idx !== undefined && idx !== null && idx >= 0) ? (it[idx] ?? '') : '';
+        }
+        return it[key] ?? '';
+      };
+
+      const mode = (typeof _commState !== 'undefined' && _commState.mode) ? _commState.mode : 'COLLECTED';
+      const scope = (typeof _commState !== 'undefined' && _commState.scope) ? _commState.scope : 'SERIES';
+      const sort = (typeof _commState !== 'undefined' && _commState.sort) ? _commState.sort : 'pct';
+
+      const buckets = {};
+      let totalDone = 0;
+      const totalAll = source.length;
+
+      source.forEach(it => {
+        const cid = String(getVal(it, 'catalog_id') || getVal(it, 'id') || '').trim().toUpperCase();
+        const loc = localMap[cid] || {};
+        const st = String(loc.status || getVal(it, 'status') || '').toLowerCase();
+        const isOwned = ['owned', 'have', 'collected', 'yes', '1', 'true'].includes(st);
+        const isRead = Number(loc.consumed !== undefined ? loc.consumed : (getVal(it, 'consumed') || 0)) === 1;
+        const done = (mode === 'READ') ? isRead : isOwned;
+        if (done) totalDone++;
+
+        let label = 'OTHER';
+        if (scope === 'SUBSERIES') {
+          label = String(getVal(it, 'sub_series') || getVal(it, 'subseries') || '').trim() || 'Standalone';
+        } else if (scope === 'DECADE') {
+          const yr = String(getVal(it, 'pub_date') || getVal(it, 'year') || '').match(/\d{4}/);
+          label = yr ? (yr[0].slice(0, 3) + '0s') : 'Unknown';
+        } else if (scope === 'AUTHORS') {
+          label = String(getVal(it, 'author') || getVal(it, 'authors') || '').trim() || 'Unknown';
+        } else {
+          label = String(getVal(it, 'series') || getVal(it, 'series_name') || (cid.includes('-') ? cid.split('-')[0] : '') || 'OTHER').trim() || 'OTHER';
+        }
+        if (!buckets[label]) buckets[label] = { done: 0, total: 0 };
+        buckets[label].total++;
+        if (done) buckets[label].done++;
+      });
+
+      const pct = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
+      const _tk = (function(){ try { return localStorage.getItem('collectrek_theme_v1') || 'lcars'; } catch (_) { return 'lcars'; } })();
+      const _palMap = { lcars:{primary:'#FF9900',secondary:'#66CCFF'}, tos:{primary:'#E5B80B',secondary:'#4FA3FF'}, ds9:{primary:'#D4A373',secondary:'#7FA3CF'}, voy:{primary:'#66CCFF',secondary:'#9FBCE0'}, ent:{primary:'#3B82F6',secondary:'#F59E0B'} };
+      const _pal = _palMap[_tk] || _palMap.lcars;
+
+      if (sum) sum.textContent = `${mode}: ${totalDone} / ${totalAll} (${pct}%) - saved locally`;
+      if (body) {
+        let rows = Object.entries(buckets);
+        if (sort === 'alpha') rows.sort((a, b) => a[0].localeCompare(b[0]));
+        else if (sort === 'owned') rows.sort((a, b) => b[1].done - a[1].done || a[0].localeCompare(b[0]));
+        else if (sort === 'remaining') rows = rows.filter(r => (r[1].total - r[1].done) >= 1 && (r[1].total - r[1].done) <= 3).sort((a, b) => (a[1].total - a[1].done) - (b[1].total - b[1].done));
+        else rows.sort((a, b) => (b[1].done / b[1].total) - (a[1].done / a[1].total) || b[1].done - a[1].done);
+
+        body.innerHTML = rows.map(([lbl, d]) => {
+          const sp = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
+          return `<div style="display:grid;grid-template-columns:minmax(64px,110px) 1fr 82px;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #222938;font-size:0.82rem;">
+            <strong style="color:${_pal.primary};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${lbl}">${lbl}</strong>
+            <div style="width:100%;min-width:60px;height:10px;background:#1a2030;border-radius:99px;overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
+              <div style="width:${sp}%;height:100%;background:${sp === 100 ? '#33cc99' : _pal.secondary};border-radius:99px;transition:width 0.35s ease;"></div>
+            </div>
+            <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;">${d.done}/${d.total} (${sp}%)</span>
+          </div>`;
+        }).join('') || '<div style="padding:14px;color:#9ca3af;">No matching entries yet.</div>';
+      }
     } catch (err) {
       const s = document.getElementById('commSummary');
       if (s) s.textContent = 'LOGS ERROR: ' + (err && err.message ? err.message : err);
