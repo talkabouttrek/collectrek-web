@@ -2025,7 +2025,14 @@ def printable_checklist(
   @media print {{ .bar {{ display: none; }} }}
 
 
-</style></head><body>
+</style>
+
+<style id="ctHideEmptyBar">
+  #suggestBox:empty { display: none !important; padding: 0 !important; border: none !important; min-height: 0 !important; }
+  #suggestBox { max-width: 100vw; box-sizing: border-box; }
+</style>
+
+</head><body>
 
 <style>
   @media print {{ .ct-print-nav {{ display: none !important; }} }}
@@ -2107,7 +2114,7 @@ def api_commendations(mode: str = "COLLECTED", scope: str = "SERIES", sort: str 
             COALESCE(ci.creator, '') AS creator,
             COALESCE(ci.pub_date, '') AS pub_date,
             COALESCE(ci.release_year, '') AS release_year,
-            MAX(CASE WHEN LOWER(COALESCE(uc.status, '')) IN ('owned', 'have', 'collected') THEN 1 ELSE 0 END) AS is_owned,
+            0 AS is_owned,
             MAX(CASE WHEN uc.consumed IN (1, '1', 'Read', 'Yes', 'true', 'True') THEN 1 ELSE 0 END) AS is_read
         FROM catalog_items ci
         LEFT JOIN user_copies uc ON uc.catalog_item_id = ci.id
@@ -4930,7 +4937,7 @@ function formatSuggestBadge(r) {
     }
   }
 
-  async function loadCommendations() {
+  async function _ctUnusedServerCommendations() {
     const box = document.getElementById('commBars');
     const sum = document.getElementById('commSummary');
     sum.textContent = 'Querying Turso...';
@@ -5381,6 +5388,88 @@ function formatSuggestBadge(r) {
   function closeCtReadme() {
     const el = document.getElementById('ctReadmeOverlay');
     if (el) el.style.display = 'none';
+  }
+
+
+
+  // CT_LOCAL_COMMENDATIONS: compute LOGS / Commendations strictly from localStorage
+  async function loadCommendations() {
+    const sum = document.getElementById('commSummary') || document.querySelector('#commOverlay .comm-summary');
+    const body = document.getElementById('commBody') || document.getElementById('commList') || document.querySelector('#commOverlay .comm-body');
+    const localMap = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+    const items = (typeof allItems !== 'undefined' && Array.isArray(allItems) && allItems.length > 0)
+      ? allItems
+      : [];
+    const mode = (typeof _commState !== 'undefined' && _commState.mode) ? _commState.mode : 'COLLECTED';
+    const bySeries = {};
+    let totalDone = 0;
+    let totalAll = items.length;
+
+    items.forEach(it => {
+      const cid = String(it.catalog_id || it.id || '').trim();
+      const loc = localMap[cid] || {};
+      const st = String(loc.status || it.status || '').toLowerCase();
+      const isOwned = ['owned', 'have', 'collected', 'yes', '1', 'true'].includes(st);
+      const isRead = Number(loc.consumed || it.consumed || 0) === 1;
+      const done = (mode === 'READ') ? isRead : isOwned;
+      if (done) totalDone++;
+      const s = String(it.series || it.series_code || 'OTHER').trim() || 'OTHER';
+      if (!bySeries[s]) bySeries[s] = { done: 0, total: 0 };
+      bySeries[s].total++;
+      if (done) bySeries[s].done++;
+    });
+
+    const pct = totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0;
+    if (sum) sum.textContent = `${mode}: ${totalDone} / ${totalAll} (${pct}%) ? saved locally`;
+    if (body) {
+      const rows = Object.entries(bySeries).sort((a, b) => (b[1].done / b[1].total) - (a[1].done / a[1].total));
+      body.innerHTML = rows.map(([s, d]) => {
+        const sp = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-bottom:1px solid #222938;font-size:0.8rem;">
+          <strong style="color:#FF9900;">${s}</strong>
+          <div style="flex:1;margin:0 10px;height:6px;background:#1a2030;border-radius:99px;overflow:hidden;">
+            <div style="width:${sp}%;height:100%;background:#66CCFF;"></div>
+          </div>
+          <span style="color:#e5e7eb;font-variant-numeric:tabular-nums;">${d.done}/${d.total} (${sp}%)</span>
+        </div>`;
+      }).join('') || '<div style="padding:14px;color:#9ca3af;">No books marked yet.</div>';
+    }
+  }
+
+
+
+  // CT_THEME_FORCE: override inline hex accents so all 5 era themes visibly recolor the UI
+  const _CT_PALETTES = {
+    lcars: { primary: '#FF9900', secondary: '#66CCFF', tertiary: '#CC99CC', bg: '#0B0D13', panel: '#121622' },
+    tos:   { primary: '#E5B80B', secondary: '#4FA3FF', tertiary: '#CC3333', bg: '#0A0B0F', panel: '#141720' },
+    ds9:   { primary: '#D4A373', secondary: '#7FA3CF', tertiary: '#9B72AA', bg: '#0B0C10', panel: '#151821' },
+    voy:   { primary: '#66CCFF', secondary: '#9FBCE0', tertiary: '#A78BFA', bg: '#080C14', panel: '#101827' },
+    ent:   { primary: '#3B82F6', secondary: '#F59E0B', tertiary: '#94A3B8', bg: '#090D16', panel: '#111827' }
+  };
+  const _origCtApplyTheme = (typeof _ctApplyTheme === 'function') ? _ctApplyTheme : null;
+  function _ctApplyTheme(key) {
+    const pal = _CT_PALETTES[key] || _CT_PALETTES.lcars;
+    if (_origCtApplyTheme) { try { _origCtApplyTheme(key); } catch (_) {} }
+    let st = document.getElementById('ctThemeStyle');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'ctThemeStyle';
+      document.head.appendChild(st);
+    }
+    st.textContent = `
+      body { background: ${pal.bg} !important; }
+      #logsRowBtn, #ctJumpTopBtn { border-color: ${pal.primary} !important; color: ${pal.primary} !important; }
+      #ctBulkBtn, #ctReadmeBtn { border-color: ${pal.secondary} !important; color: ${pal.secondary} !important; }
+      #settingsBtn { border-color: ${pal.tertiary} !important; color: ${pal.tertiary} !important; }
+      #statsBar { color: ${pal.primary} !important; }
+      #ctBulkBar { border-top-color: ${pal.secondary} !important; }
+      #ctReadmeOverlay > div { border-color: ${pal.secondary} !important; }
+    `;
+    document.querySelectorAll('#ctThemeGrid button').forEach(btn => {
+      const active = btn.getAttribute('data-theme') === key;
+      btn.style.borderColor = active ? pal.primary : '#334155';
+      btn.style.boxShadow = active ? `0 0 8px ${pal.primary}66` : 'none';
+    });
   }
 
 </script>
