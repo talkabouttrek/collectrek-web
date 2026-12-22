@@ -1966,6 +1966,28 @@ def printable_checklist(
 
 </style></head><body>
 
+<style>
+  @media print {{ .ct-print-nav {{ display: none !important; }} }}
+  .ct-print-nav {{
+    position: sticky; top: 0; z-index: 9999;
+    display: flex; gap: 10px; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: #0B0D13; border-bottom: 2px solid #FF9900;
+    font-family: system-ui, -apple-system, sans-serif;
+  }}
+  .ct-print-nav button {{
+    padding: 8px 14px; border-radius: 8px; border: 1px solid #FF9900;
+    background: #1a1306; color: #FF9900; font-weight: 800; font-size: 0.85rem; cursor: pointer;
+  }}
+  .ct-print-nav .ct-print-btn {{
+    border-color: #66CCFF; background: #081822; color: #66CCFF;
+  }}
+</style>
+<div class="ct-print-nav">
+  <button type="button" onclick="if (history.length > 1) history.back(); else window.location.href='/';">&#10005; CLOSE / BACK</button>
+  <button type="button" class="ct-print-btn" onclick="window.print()">PRINT / SAVE PDF</button>
+</div>
+
+
 
   <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
 
@@ -2332,7 +2354,7 @@ def index():
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
 
 
-      <button class="green" onclick="openAddModal()">+ Add</button>
+      
 
 
     </div>
@@ -5138,7 +5160,82 @@ function formatSuggestBadge(r) {
     reader.readAsText(file);
   }
 
+
+
+  const _CT_VOL_KEY = 'collectrek_sfx_vol';
+  window._ctSfxVol = (function() {
+    try {
+      const v = localStorage.getItem(_CT_VOL_KEY);
+      return v !== null ? Math.max(0, Math.min(1, parseFloat(v))) : 0.10;
+    } catch (_) { return 0.10; }
+  })();
+  function _ctSyncVolUI() {
+    const pct = Math.round((window._ctSfxVol || 0) * 100);
+    const s = document.getElementById('ctVolSlider');
+    const l = document.getElementById('ctVolLabel');
+    if (s) s.value = String(pct);
+    if (l) l.textContent = pct + '%';
+  }
+  function ctSetVolume(pct) {
+    const vol = Math.max(0, Math.min(1, Number(pct) / 100));
+    window._ctSfxVol = vol;
+    try { localStorage.setItem(_CT_VOL_KEY, String(vol)); } catch (_) {}
+    _ctSyncVolUI();
+  }
+  function openSettings() {
+    _ctSyncVolUI();
+    const el = document.getElementById('settingsOverlay');
+    if (el) el.style.display = 'flex';
+  }
+  function closeSettings() {
+    const el = document.getElementById('settingsOverlay');
+    if (el) el.style.display = 'none';
+  }
+  function _ctInjectSettingsBtn() {
+    if (document.getElementById('settingsBtn')) return;
+    const btns = Array.from(document.querySelectorAll('button'));
+    const logsBtn = btns.find(b => (b.textContent || '').trim().toUpperCase() === 'LOGS');
+    if (logsBtn && logsBtn.parentNode) {
+      const sb = document.createElement('button');
+      sb.id = 'settingsBtn';
+      sb.type = 'button';
+      sb.textContent = 'SETTINGS';
+      sb.className = logsBtn.className || '';
+      sb.style.cssText = (logsBtn.style.cssText || '') + ';margin-left:6px;border-color:#CC99CC;color:#CC99CC;background:#19101d;';
+      sb.onclick = openSettings;
+      logsBtn.parentNode.insertBefore(sb, logsBtn.nextSibling);
+    }
+  }
+  setTimeout(_ctInjectSettingsBtn, 250);
+  setTimeout(_ctInjectSettingsBtn, 900);
+  setTimeout(_ctInjectSettingsBtn, 1800);
+
 </script>
+
+
+
+<div id="settingsOverlay" style="display:none;position:fixed;inset:0;z-index:9998;background:rgba(5,7,12,0.88);align-items:center;justify-content:center;padding:16px;">
+  <div style="width:100%;max-width:420px;background:#0B0D13;border:2px solid #CC99CC;border-radius:14px;padding:18px;box-shadow:0 12px 36px rgba(0,0,0,0.7);font-family:system-ui,-apple-system,sans-serif;color:#eee;">
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #2b3242;padding-bottom:10px;margin-bottom:14px;">
+      <div style="font-weight:900;font-size:1rem;letter-spacing:0.08em;color:#CC99CC;">SETTINGS</div>
+      <button type="button" onclick="closeSettings()" style="padding:5px 10px;border-radius:7px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;cursor:pointer;">&#10005;</button>
+    </div>
+
+    <div style="margin-bottom:16px;padding:12px;border-radius:10px;background:#121622;border:1px solid #273042;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <label for="ctVolSlider" style="font-weight:800;font-size:0.82rem;letter-spacing:0.04em;color:#66CCFF;">SOUND VOLUME</label>
+        <span id="ctVolLabel" style="font-weight:800;font-size:0.82rem;color:#FF9900;">10%</span>
+      </div>
+      <input id="ctVolSlider" type="range" min="0" max="100" step="1" value="10" oninput="ctSetVolume(this.value)" style="width:100%;accent-color:#FF9900;cursor:pointer;" />
+      <div style="font-size:0.72rem;color:#9ab;margin-top:6px;">Set to 0% to mute LCARS sound effects on this device.</div>
+    </div>
+
+    <a id="ctSettingsKofi" href="https://ko-fi.com/talkabouttrek" target="_blank" rel="noopener noreferrer"
+       style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:900;font-size:0.82rem;text-decoration:none;letter-spacing:0.04em;">
+      &#9749; SUPPORT COLLECTREK &amp; TALK ABOUT TREK
+    </a>
+  </div>
+</div>
 
 </body>
 
