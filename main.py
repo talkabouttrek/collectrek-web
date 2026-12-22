@@ -5301,22 +5301,33 @@ function formatSuggestBadge(r) {
 
   function ctToggleBulkMode(force) {
     window._ctBulkMode = (typeof force === 'boolean') ? force : !window._ctBulkMode;
-    if (!window._ctBulkMode) window._ctSelectedIds.clear();
-    ctInjectBulkCheckboxes();
+    if (!window._ctBulkMode) {
+      window._ctSelectedIds.clear();
+    }
+    ctInjectBulkCheckboxes(true);
     ctUpdateBulkUI();
   }
 
-  function ctInjectBulkCheckboxes() {
-    const cards = document.querySelectorAll('#results > div, #results .card, #results .item-card');
+  function ctInjectBulkCheckboxes(resetExisting) {
+    if (resetExisting) {
+      document.querySelectorAll('.ct-bulk-chk').forEach(el => el.remove());
+    }
+    const container = document.getElementById('results');
+    if (!container) return;
+    const cards = Array.from(container.children).filter(el => el.tagName === 'DIV');
     cards.forEach((card, idx) => {
       if (card.querySelector('.ct-bulk-chk')) return;
-      const it = (typeof allItems !== 'undefined' && allItems[idx]) ? allItems[idx] : null;
-      const cid = it ? String(it[colMap.catalog_id] || it[colMap.id] || idx) : String(idx);
+      const it = (typeof allItems !== 'undefined' && Array.isArray(allItems) && allItems[idx]) ? allItems[idx] : null;
+      if (!it) return;
+      const cid = String(it[colMap.catalog_id] || it.catalog_id || it[colMap.id] || it.id || '').trim();
+      if (!cid) return;
       const chk = document.createElement('input');
       chk.type = 'checkbox';
       chk.className = 'ct-bulk-chk';
       chk.setAttribute('data-cid', cid);
-      chk.style.cssText = 'display:none;width:20px;height:20px;accent-color:#66CCFF;margin-right:8px;flex-shrink:0;cursor:pointer;';
+      chk.checked = window._ctSelectedIds.has(cid);
+      chk.style.cssText = (window._ctBulkMode ? 'display:inline-block;' : 'display:none;')
+        + 'width:20px;height:20px;accent-color:#66CCFF;margin-right:8px;flex-shrink:0;cursor:pointer;';
       chk.addEventListener('click', (e) => {
         e.stopPropagation();
         if (chk.checked) window._ctSelectedIds.add(cid);
@@ -5471,6 +5482,25 @@ function formatSuggestBadge(r) {
       btn.style.boxShadow = active ? `0 0 8px ${pal.primary}66` : 'none';
     });
   }
+
+
+
+  // CT_BULK_OBSERVER: keep SELECT checkboxes attached when switching Wishlist/Owned or searching
+  (function() {
+    const attach = () => {
+      const res = document.getElementById('results');
+      if (!res || res._ctBulkObs) return;
+      res._ctBulkObs = true;
+      new MutationObserver(() => {
+        if (window._ctBulkMode) {
+          ctInjectBulkCheckboxes(false);
+          ctUpdateBulkUI();
+        }
+      }).observe(res, { childList: true });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach);
+    else attach();
+  })();
 
 </script>
 
