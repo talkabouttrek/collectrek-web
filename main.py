@@ -2489,6 +2489,7 @@ def index():
 
 
       <button class="blue" onclick="openScanner()">Scan ISBN</button>
+      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
 
 
       
@@ -2516,9 +2517,9 @@ def index():
 
 
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
+        <button id="tabRead" type="button" onclick="setTab('read')">Read</button>
 
       <button id="logsRowBtn" type="button" onclick="openCommendations()" style="margin-left:auto;padding:6px 11px;font-size:0.78rem;font-weight:900;border-radius:8px;border:1.5px solid #FF9900;background:#261a06;color:#FFAE33;box-shadow:0 0 8px rgba(255,153,0,0.28);letter-spacing:0.04em;white-space:nowrap;">LOGS</button>
-      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
 
 
       
@@ -3285,6 +3286,14 @@ def index():
           allItems = _ctAllMerged.filter(it => isItemOwned(it[colMap.status]));
         } else if (_ctActiveView === 'wishlist') {
           allItems = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status]));
+        } else if (activeTab === 'read' || currentTab === 'read') {
+          const _rl = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+          allItems = _ctAllMerged.filter(it => {
+            const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || it.catalog_id || it.id || '').trim().toUpperCase();
+            const loc = _rl[cid] || {};
+            const v = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : ((loc.is_read !== undefined) ? loc.is_read : it.consumed));
+            return ['1', 'true', 'read', 'yes'].includes(String(v ?? '').trim().toLowerCase());
+          });
         }
         const _sbLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
         const _sbSrc = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length) ? _ctAllMerged : allItems;
