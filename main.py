@@ -2032,6 +2032,28 @@ def printable_checklist(
   #suggestBox { max-width: 100vw; box-sizing: border-box; }
 </style>
 
+
+
+<style id="ctFullHeightBgFix">
+  html, body {
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    background-attachment: fixed !important;
+    background-repeat: no-repeat !important;
+    margin: 0 !important;
+  }
+  main, #app, .container, #results, #listWrap {
+    border-bottom: none !important;
+    box-shadow: none !important;
+  }
+  #suggestBox:empty {
+    display: none !important;
+    padding: 0 !important;
+    border: none !important;
+    min-height: 0 !important;
+  }
+</style>
+
 </head><body>
 
 <style>
@@ -5468,7 +5490,13 @@ function formatSuggestBadge(r) {
       document.head.appendChild(st);
     }
     st.textContent = `
-      body { background: ${pal.bg} !important; }
+      html, body {
+        min-height: 100vh !important;
+        min-height: 100dvh !important;
+        background: ${pal.bg} !important;
+        background-color: ${pal.bg} !important;
+        background-image: none !important;
+      }
       #logsRowBtn, #ctJumpTopBtn { border-color: ${pal.primary} !important; color: ${pal.primary} !important; }
       #ctBulkBtn, #ctReadmeBtn { border-color: ${pal.secondary} !important; color: ${pal.secondary} !important; }
       #settingsBtn { border-color: ${pal.tertiary} !important; color: ${pal.tertiary} !important; }
