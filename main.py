@@ -5210,6 +5210,50 @@ function formatSuggestBadge(r) {
   setTimeout(_ctInjectSettingsBtn, 900);
   setTimeout(_ctInjectSettingsBtn, 1800);
 
+
+
+  const _CT_THEME_KEY = 'collectrek_theme_v1';
+  const _CT_THEMES = {
+    lcars: { primary: '#FF9900', secondary: '#CC99CC', accent: '#66CCFF', bg: '#0B0D13', card: '#121622' },
+    tos:   { primary: '#D4AF37', secondary: '#3B82F6', accent: '#DC2626', bg: '#0A0B0F', card: '#14151B' },
+    ds9:   { primary: '#E67E22', secondary: '#A78BFA', accent: '#38BDF8', bg: '#0D0A0B', card: '#181214' },
+    voy:   { primary: '#4FA8FF', secondary: '#FF9966', accent: '#99CCFF', bg: '#080D14', card: '#0F1824' },
+    ent:   { primary: '#60A5FA', secondary: '#94A3B8', accent: '#F59E0B', bg: '#0A0E14', card: '#121822' }
+  };
+  function _ctApplyTheme(key) {
+    const t = _CT_THEMES[key] || _CT_THEMES.lcars;
+    let st = document.getElementById('ctThemeStyle');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'ctThemeStyle';
+      document.head.appendChild(st);
+    }
+    st.textContent =
+      `body { background-color: ${t.bg} !important; }` +
+      `#settingsOverlay > div { border-color: ${t.secondary} !important; background: ${t.bg} !important; }` +
+      `#settingsBtn { border-color: ${t.secondary} !important; color: ${t.secondary} !important; }` +
+      `#ctSettingsKofi { border-color: ${t.primary} !important; color: ${t.primary} !important; }` +
+      `#ctVolSlider { accent-color: ${t.primary} !important; }` +
+      `#ctVolLabel { color: ${t.primary} !important; }` +
+      `.lcars-bar, .section-bar { border-color: ${t.primary} !important; }` +
+      `.item-card, .card { background-color: ${t.card}; }`;
+    document.querySelectorAll('#ctThemeGrid button').forEach(btn => {
+      const active = btn.getAttribute('data-theme') === key;
+      btn.style.boxShadow = active ? `0 0 0 2px ${t.accent}` : 'none';
+      btn.style.opacity = active ? '1' : '0.72';
+    });
+  }
+  function ctSetTheme(key) {
+    if (!_CT_THEMES[key]) key = 'lcars';
+    try { localStorage.setItem(_CT_THEME_KEY, key); } catch (_) {}
+    _ctApplyTheme(key);
+  }
+  (function() {
+    let saved = 'lcars';
+    try { saved = localStorage.getItem(_CT_THEME_KEY) || 'lcars'; } catch (_) {}
+    _ctApplyTheme(saved);
+  })();
+
 </script>
 
 
@@ -5228,6 +5272,18 @@ function formatSuggestBadge(r) {
       </div>
       <input id="ctVolSlider" type="range" min="0" max="100" step="1" value="10" oninput="ctSetVolume(this.value)" style="width:100%;accent-color:#FF9900;cursor:pointer;" />
       <div style="font-size:0.72rem;color:#9ab;margin-top:6px;">Set to 0% to mute LCARS sound effects on this device.</div>
+    </div>
+
+    
+    <div style="margin-bottom:16px;padding:12px;border-radius:10px;background:#121622;border:1px solid #273042;">
+      <div style="font-weight:800;font-size:0.82rem;letter-spacing:0.04em;color:#66CCFF;margin-bottom:8px;">COLOR THEME</div>
+      <div id="ctThemeGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+        <button type="button" data-theme="lcars" onclick="ctSetTheme('lcars')" style="padding:7px 4px;border-radius:7px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;font-weight:800;font-size:0.75rem;cursor:pointer;">TNG</button>
+        <button type="button" data-theme="tos" onclick="ctSetTheme('tos')" style="padding:7px 4px;border-radius:7px;border:1px solid #D4AF37;background:#1b1705;color:#D4AF37;font-weight:800;font-size:0.75rem;cursor:pointer;">TOS</button>
+        <button type="button" data-theme="ds9" onclick="ctSetTheme('ds9')" style="padding:7px 4px;border-radius:7px;border:1px solid #E67E22;background:#1d1007;color:#E67E22;font-weight:800;font-size:0.75rem;cursor:pointer;">DS9</button>
+        <button type="button" data-theme="voy" onclick="ctSetTheme('voy')" style="padding:7px 4px;border-radius:7px;border:1px solid #4FA8FF;background:#071726;color:#4FA8FF;font-weight:800;font-size:0.75rem;cursor:pointer;">VOY</button>
+        <button type="button" data-theme="ent" onclick="ctSetTheme('ent')" style="padding:7px 4px;border-radius:7px;border:1px solid #94A3B8;background:#11161f;color:#94A3B8;font-weight:800;font-size:0.75rem;cursor:pointer;">ENT</button>
+      </div>
     </div>
 
     <a id="ctSettingsKofi" href="https://ko-fi.com/talkabouttrek" target="_blank" rel="noopener noreferrer"
