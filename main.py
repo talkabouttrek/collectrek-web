@@ -5536,11 +5536,11 @@ function formatSuggestBadge(r) {
 
       const getVal = (it, key) => {
         if (!it) return '';
-        if (Array.isArray(it)) {
-          const idx = cm[key];
-          return (idx !== undefined && idx !== null && idx >= 0) ? (it[idx] ?? '') : '';
+        const mapped = cm[key];
+        if (mapped !== undefined && mapped !== null && mapped !== '' && it[mapped] !== undefined && it[mapped] !== null) {
+          return it[mapped];
         }
-        return it[key] ?? '';
+        return (it[key] !== undefined && it[key] !== null) ? it[key] : '';
       };
 
       const mode = (typeof _commState !== 'undefined' && _commState.mode) ? _commState.mode : 'COLLECTED';
