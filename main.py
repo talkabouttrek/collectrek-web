@@ -1252,6 +1252,15 @@ def get_items(q: str = "", view: str = "all", series: str = "", sub_series: str 
     )
 
 
+    # CT_SCRUB_ROWS: public 1.0 catalog starts clean (0 Owned / 0 Wishlist / 0 Read)
+    for _r in rows:
+        if isinstance(_r, dict):
+            _r["status"] = ""
+            _r["consumed"] = 0
+            _r["notes"] = ""
+            _r["read_date"] = None
+            _r["rank_rating"] = None
+    
     return {"items": rows, "colMap": COLS}
 
 
@@ -3113,9 +3122,10 @@ def index():
 
 
         const ownedCnt = allItems.filter(it => isItemOwned(it[colMap.status])).length;
+        const wishCnt = allItems.filter(it => (typeof isItemWishlist === 'function' ? isItemWishlist(it[colMap.status]) : ['wishlist','wishlisted','want'].includes((it[colMap.status] || '').toString().trim().toLowerCase()))).length;
 
 
-        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned in view: ${ownedCnt}`;
+        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned: ${ownedCnt} | Wishlist: ${wishCnt}`;
 
 
         renderMore();
