@@ -3286,7 +3286,15 @@ def index():
         } else if (_ctActiveView === 'wishlist') {
           allItems = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status]));
         }
-        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned: ${ownedCnt} | Wishlist: ${wishCnt}`;
+        const _sbLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
+        const _sbSrc = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length) ? _ctAllMerged : allItems;
+        const readCnt = _sbSrc.filter(it => {
+          const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || it.catalog_id || it.id || '').trim().toUpperCase();
+          const loc = _sbLocal[cid] || {};
+          const v = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : it.consumed);
+          return ['1', 'true', 'read', 'yes'].includes(String(v ?? '').trim().toLowerCase());
+        }).length;
+        document.getElementById('statsBar').textContent = `Showing ${allItems.length} books | Owned: ${ownedCnt} | Wishlist: ${wishCnt} | Read: ${readCnt}`;
 
 
         renderMore();
@@ -3657,6 +3665,35 @@ def index():
 
 
     function closeModal(id) {
+      if (id === 'detailModal' && typeof activeBook !== 'undefined' && activeBook) {
+        try {
+          const cid = String((colMap.catalog_id && activeBook[colMap.catalog_id]) || activeBook[colMap.id] || activeBook.catalog_id || activeBook.id || '').trim().toUpperCase();
+          if (cid && typeof _ctLoadLocal === 'function' && typeof _ctSaveLocal === 'function') {
+            const notes = (document.getElementById('dNotes') && document.getElementById('dNotes').value) || '';
+            const readEl = document.getElementById('dReadChk') || document.getElementById('dRead') || document.getElementById('dConsumed');
+            const consumed = readEl ? (readEl.checked ? 1 : 0) : (activeBook.consumed ? 1 : 0);
+            const read_date = (document.getElementById('dReadDate') && document.getElementById('dReadDate').value) || '';
+            const rank_rating = (typeof _mobileRank !== 'undefined') ? Number(_mobileRank || 0) : 0;
+            const store = _ctLoadLocal();
+            store[cid] = Object.assign({}, store[cid] || {}, {
+              notes: notes,
+              consumed: consumed,
+              read: consumed,
+              is_read: consumed,
+              read_date: read_date,
+              rank_rating: rank_rating,
+              rank: rank_rating,
+              updated_at: new Date().toISOString()
+            });
+            _ctSaveLocal(store);
+            activeBook.consumed = consumed;
+            activeBook.notes = notes;
+            activeBook.read_date = read_date;
+            activeBook.rank_rating = rank_rating;
+            if (typeof loadItems === 'function') loadItems();
+          }
+        } catch (_) {}
+      }
 
 
       document.getElementById(id).classList.remove('open');
@@ -3675,7 +3712,7 @@ def index():
       const consumed = readEl ? (readEl.checked ? 1 : 0) : (activeBook.consumed ? 1 : 0);
       const readDateEl = document.getElementById('dReadDate');
       const read_date = readDateEl ? readDateEl.value : (activeBook.read_date || '');
-      const rank_rating = Number(activeBook.rank_rating || 0);
+      const rank_rating = (typeof _mobileRank !== 'undefined') ? Number(_mobileRank || 0) : Number(activeBook.rank_rating || 0);
 
       if (typeof _ctSetLocalEntry === 'function') {
         _ctSetLocalEntry(activeBook, {
