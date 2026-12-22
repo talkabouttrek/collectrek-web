@@ -5395,7 +5395,13 @@ function formatSuggestBadge(r) {
   function ctUpdateBulkUI() {
     if (!(window._ctSelectedIds instanceof Set)) window._ctSelectedIds = new Set();
     const cnt = document.getElementById('ctBulkCount');
-    if (cnt) cnt.textContent = window._ctSelectedIds.size + ' selected';
+    if (cnt) {
+      const _chks = document.querySelectorAll('.ct-bulk-chk').length;
+      const _cards = document.querySelectorAll('#results .card').length;
+      cnt.textContent = (_chks === 0 && window._ctBulkMode)
+        ? ('DEBUG: 0 chk / ' + _cards + ' cards')
+        : (window._ctSelectedIds.size + ' selected');
+    }
     const bar = document.getElementById('ctBulkBar');
     if (bar) { bar.style.display = window._ctBulkMode ? 'flex' : 'none'; bar.style.zIndex = '9000'; }
     const btn = document.getElementById('ctBulkBtn');
