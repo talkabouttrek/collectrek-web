@@ -3671,7 +3671,7 @@ def index():
     async function saveDetailStatus(newStatus) {
       if (!activeBook) return;
       const notes = (document.getElementById('dNotes') && document.getElementById('dNotes').value) || '';
-      const readEl = document.getElementById('dRead') || document.getElementById('dConsumed');
+      const readEl = document.getElementById('dReadChk') || document.getElementById('dRead') || document.getElementById('dConsumed');
       const consumed = readEl ? (readEl.checked ? 1 : 0) : (activeBook.consumed ? 1 : 0);
       const readDateEl = document.getElementById('dReadDate');
       const read_date = readDateEl ? readDateEl.value : (activeBook.read_date || '');
