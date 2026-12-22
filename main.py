@@ -2423,26 +2423,26 @@ def index():
 
 
 <style id="ctBorgBarKillerLive">
-  html {
+  html, body {
     background: #0B0D13 !important;
-    min-height: 100vh !important;
-    min-height: 100dvh !important;
-  }
-  body {
-    background: transparent !important;
+    background-color: #0B0D13 !important;
+    background-image: none !important;
     min-height: 100vh !important;
     min-height: 100dvh !important;
     margin: 0 !important;
+    overflow-x: hidden !important;
+  }
+  body {
     padding-bottom: 80px !important;
   }
-  #results {
+  #results, #loadMoreBtn, #suggestBox:empty {
     background: transparent !important;
     border: none !important;
+    box-shadow: none !important;
   }
   #suggestBox:empty {
     display: none !important;
     padding: 0 !important;
-    border: none !important;
     min-height: 0 !important;
   }
 </style>
