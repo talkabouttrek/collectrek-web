@@ -2353,6 +2353,9 @@ def index():
 
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
 
+      <button id="logsRowBtn" type="button" onclick="openCommendations()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;white-space:nowrap;">LOGS</button>
+      <button id="settingsBtn" type="button" onclick="openSettings()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #CC99CC;background:#19101d;color:#CC99CC;white-space:nowrap;">SETTINGS</button>
+
 
       
 
@@ -5191,24 +5194,7 @@ function formatSuggestBadge(r) {
     const el = document.getElementById('settingsOverlay');
     if (el) el.style.display = 'none';
   }
-  function _ctInjectSettingsBtn() {
-    if (document.getElementById('settingsBtn')) return;
-    const btns = Array.from(document.querySelectorAll('button'));
-    const logsBtn = btns.find(b => (b.textContent || '').trim().toUpperCase() === 'LOGS');
-    if (logsBtn && logsBtn.parentNode) {
-      const sb = document.createElement('button');
-      sb.id = 'settingsBtn';
-      sb.type = 'button';
-      sb.textContent = 'SETTINGS';
-      sb.className = logsBtn.className || '';
-      sb.style.cssText = (logsBtn.style.cssText || '') + ';margin-left:6px;border-color:#CC99CC;color:#CC99CC;background:#19101d;';
-      sb.onclick = openSettings;
-      logsBtn.parentNode.insertBefore(sb, logsBtn.nextSibling);
-    }
-  }
-  setTimeout(_ctInjectSettingsBtn, 250);
-  setTimeout(_ctInjectSettingsBtn, 900);
-  setTimeout(_ctInjectSettingsBtn, 1800);
+  /* _ctInjectSettingsBtn moved to Owned/Wishlist row */
 
 
 
