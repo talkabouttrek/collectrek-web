@@ -4503,7 +4503,7 @@ async function toggleRead(id, kind, checkboxEl) {
       const store = _ctLoadLocal();
       const key = String(id || '').trim().toUpperCase();
       if (key) {
-        store[key] = Object.assign({}, store[key] || {}, { read: isRead ? 1 : 0, is_read: isRead ? 1 : 0 });
+        store[key] = Object.assign({}, store[key] || {}, { read: isRead ? 1 : 0, is_read: isRead ? 1 : 0, consumed: isRead ? 1 : 0 });
         _ctSaveLocal(store);
       }
     }
