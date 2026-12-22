@@ -2362,8 +2362,8 @@ def index():
 
       <button id="btn-wishlist" onclick="setView('wishlist')">Wishlist</button>
 
-      <button id="logsRowBtn" type="button" onclick="openCommendations()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #FF9900;background:#1a1306;color:#FF9900;white-space:nowrap;">LOGS</button>
-      <button id="settingsBtn" type="button" onclick="openSettings()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #CC99CC;background:#19101d;color:#CC99CC;white-space:nowrap;">SETTINGS</button>
+      <button id="logsRowBtn" type="button" onclick="openCommendations()" style="margin-left:auto;padding:6px 11px;font-size:0.78rem;font-weight:900;border-radius:8px;border:1.5px solid #FF9900;background:#261a06;color:#FFAE33;box-shadow:0 0 8px rgba(255,153,0,0.28);letter-spacing:0.04em;white-space:nowrap;">LOGS</button>
+      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
 
 
       
@@ -4679,9 +4679,12 @@ function formatSuggestBadge(r) {
     const btn = document.createElement('button');
     btn.id = 'commFab';
     btn.type = 'button';
-    btn.id = 'ctBulkBtn';
-    btn.textContent = 'SELECT';
-    btn.onclick = ctToggleBulkMode;
+    btn.id = 'settingsBtn';
+    btn.textContent = 'SETTINGS';
+    btn.onclick = openSettings;
+    btn.style.borderColor = '#CC99CC';
+    btn.style.color = '#CC99CC';
+    btn.style.background = '#19101d';
 
     // Find the existing ADD button in the main header
     const candidates = Array.from(document.querySelectorAll('header button, nav button, button, a'));
