@@ -5394,7 +5394,7 @@ function formatSuggestBadge(r) {
     const cnt = document.getElementById('ctBulkCount');
     if (cnt) cnt.textContent = window._ctSelectedIds.size + ' selected';
     const bar = document.getElementById('ctBulkBar');
-    if (bar) bar.style.display = window._ctBulkMode ? 'flex' : 'none';
+    if (bar) { bar.style.display = window._ctBulkMode ? 'flex' : 'none'; bar.style.zIndex = '9000'; }
     const btn = document.getElementById('ctBulkBtn');
     if (btn) {
       btn.style.background = window._ctBulkMode ? '#66CCFF' : '#081822';
@@ -5657,7 +5657,8 @@ function formatSuggestBadge(r) {
         background-image: none !important;
       }
       #logsRowBtn, #ctJumpTopBtn { border-color: ${pal.primary} !important; color: ${pal.primary} !important; }
-      #ctBulkBtn, #ctReadmeBtn { border-color: ${pal.secondary} !important; color: ${pal.secondary} !important; }
+      #ctReadmeBtn { border-color: ${pal.secondary} !important; color: ${pal.secondary} !important; }
+      #ctBulkBtn { border-color: ${pal.secondary} !important; }
       #settingsBtn { border-color: ${pal.tertiary} !important; color: ${pal.tertiary} !important; }
       #statsBar { color: ${pal.primary} !important; }
       #ctBulkBar { border-top-color: ${pal.secondary} !important; }
