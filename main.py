@@ -1360,6 +1360,8 @@ def update_item_status(item_id: str, body: StatusUpdate):
 
 
 def create_item(body: NewBookPayload):
+    raise HTTPException(status_code=403, detail="Master catalog is read-only on web. Add new books from PC.")
+
 
 
     if body.pin.strip() != ADMIN_PIN:
@@ -4408,6 +4410,7 @@ def index():
         return;
       }
 
+      alert('Not found in the master catalog. New books can only be added from PC.'); return;
       const res = await fetch('/api/items', {
 
 
