@@ -5655,7 +5655,7 @@ function ctBulkApply(newStatus) {
         'Stats: ' + stats + '\\n' +
         'URL: ' + window.location.href
       );
-      window.location.href = 'mailto:joshrossco@gmail.com?subject=' + subject + '&body=' + body;
+      window.location.href = 'mailto:joshrossco@gmail.com?subject=CollecTrek%20Bug%20Report%20%2F%20Feature%20Suggestion' + subject + '&body=' + body;
     } catch (_) {}
   }
 
