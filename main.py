@@ -4250,6 +4250,22 @@ def index():
       alertBox.style.display = 'none';
 
 
+      // Instant local catalog match -> close scanner & jump straight to Archive Entry
+      const _localPool = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length)
+        ? _ctAllMerged
+        : (typeof allItems !== 'undefined' && Array.isArray(allItems) ? allItems : []);
+      const _isbnMatch = _localPool.find(it => {
+        const itIsbn = String(it.isbn || it.upc || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+        return itIsbn && itIsbn === raw;
+      });
+      if (_isbnMatch) {
+        if (typeof closeScannerCameraOnly === 'function') closeScannerCameraOnly();
+        if (typeof closeScanModal === 'function') closeScanModal();
+        else document.getElementById('scanModal').classList.remove('open');
+        if (typeof openDetail === 'function') openDetail(_isbnMatch.id || _isbnMatch.catalog_id);
+        return;
+      }
+
       document.getElementById('scanMsg').textContent = 'Checking your full Turso catalog (ISBN-10 & ISBN-13)...';
 
 
