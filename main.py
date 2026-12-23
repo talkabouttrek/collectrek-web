@@ -2100,12 +2100,11 @@ def printable_checklist(
 </style>
 <div class="ct-print-nav">
   <button type="button" onclick="if (history.length > 1) history.back(); else window.location.href='/';">&#10005; CLOSE / BACK</button>
-  <button type="button" class="ct-print-btn" onclick="window.print()">PRINT / SAVE PDF</button>
 </div>
 
 
 
-  <div class="bar"><span>{len(rows)} books listed ({stamp})</span><button onclick="window.print()">Print / Save PDF</button></div>
+  <div class="bar"><span>{len(rows)} books listed ({stamp})</span></div>
 
 
   <h1>CollecTrek Checklist</h1>
@@ -2296,7 +2295,7 @@ def index():
     body { margin: 0; background: #0B0D13; color: #ECE6DC; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
 
 
-    header { background: #11151F; border-bottom: 2px solid #C88A4B; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 20; }
+    header { background: #11151F; border-bottom: 2px solid #C88A4B; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; }
 
 
     header h1 { margin: 0; font-size: 1.15rem; color: #E2B475; letter-spacing: 0.8px; font-weight: 800; }
@@ -2487,11 +2486,7 @@ def index():
     <div class="hdr-btns">
 
 
-      <button onclick="openPrintableList()">Print</button>
-
-
-      <button class="blue" onclick="openScanner()">Scan ISBN</button>
-      <button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:6px 10px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;">SELECT</button>
+<button id="ctBulkBtn" type="button" onclick="ctToggleBulkMode()" style="padding:7px 14px;font-size:0.78rem;font-weight:800;border-radius:8px;border:1px solid #66CCFF;background:#081822;color:#66CCFF;white-space:nowrap;letter-spacing:0.04em;height:34px;display:inline-flex;align-items:center;">SELECT</button>
 
 
       
