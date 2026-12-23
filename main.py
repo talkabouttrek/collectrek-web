@@ -5614,7 +5614,7 @@ function ctBulkApply(newStatus) {
         'Stats: ' + stats + '\\n' +
         'URL: ' + window.location.href
       );
-      window.location.href = 'mailto:talkabouttrek@gmail.com?subject=' + subject + '&body=' + body;
+      window.location.href = 'mailto:joshrossco@gmail.com?subject=' + subject + '&body=' + body;
     } catch (_) {}
   }
 
