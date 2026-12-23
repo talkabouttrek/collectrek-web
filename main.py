@@ -5567,7 +5567,11 @@ function ctBulkApply(newStatus) {
       const cid = String(rawCid || '').trim().toUpperCase();
       if (!cid) return;
       const prev = store[cid] || {};
-      store[cid] = Object.assign({}, prev, { status: newStatus, updated_at: new Date().toISOString() });
+      if (newStatus === '') {
+        delete store[cid];
+      } else {
+        store[cid] = Object.assign({}, prev, { status: newStatus, updated_at: new Date().toISOString() });
+      }
       if (typeof allItems !== 'undefined' && Array.isArray(allItems)) {
         const match = allItems.find(it =>
           String(it.catalog_id || (typeof colMap !== 'undefined' ? it[colMap.catalog_id] : '') || '').trim().toUpperCase() === cid
