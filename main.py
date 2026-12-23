@@ -2381,7 +2381,7 @@ def index():
     .badge.wish { background: rgba(217, 155, 82, 0.18); color: #E2B475; border: 1px solid #D99B52; }
 
 
-    .modal { display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.84); z-index: 50; overflow-y: auto; padding: 16px 12px; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.84); z-index: 10050; overflow-y: auto; padding: 16px 12px; }
 
 
     .modal.open { display: block; }
