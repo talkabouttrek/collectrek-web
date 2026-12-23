@@ -3286,7 +3286,7 @@ def index():
           allItems = _ctAllMerged.filter(it => isItemOwned(it[colMap.status]));
         } else if (_ctActiveView === 'wishlist') {
           allItems = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status]));
-        } else if (activeTab === 'read' || currentTab === 'read') {
+        } else if ((typeof activeTab !== 'undefined' && activeTab === 'read') || (typeof currentTab !== 'undefined' && currentTab === 'read')) {
           const _rl = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
           allItems = _ctAllMerged.filter(it => {
             const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || it.catalog_id || it.id || '').trim().toUpperCase();
