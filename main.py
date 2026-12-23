@@ -2132,7 +2132,7 @@ def api_img_proxy(url: str):
     if not url or "static.wikia.nocookie.net" not in url:
         return _ProxyResponse(status_code=400)
     try:
-        req = _urllib_req.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        req = _urllib_req.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", "Referer": "https://memory-alpha.fandom.com/"})
         with _urllib_req.urlopen(req, timeout=10) as resp:
             ctype = resp.headers.get("Content-Type", "image/jpeg")
             return _ProxyResponse(
@@ -3408,7 +3408,14 @@ def index():
           img.src = safeCoverUrl(cov);
 
 
-          img.onerror = () => { img.style.display = 'none'; };
+          img.onerror = () => {
+            if (!img.dataset.retried && cov && cov.includes('static.wikia.nocookie.net') && img.src.includes('/api/img')) {
+              img.dataset.retried = '1';
+              img.src = cov;
+              return;
+            }
+            img.style.opacity = '0.18';
+          };
 
 
           card.appendChild(img);
