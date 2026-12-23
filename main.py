@@ -2028,7 +2028,7 @@ def printable_checklist(
 </style>
 
 <style id="ctHideEmptyBar">
-  #suggestBox:empty { display: none !important; padding: 0 !important; border: none !important; min-height: 0 !important; }
+  #suggestBox:empty {{ display: none !important; padding: 0 !important; border: none !important; min-height: 0 !important; }}
   #suggestBox { max-width: 100vw; box-sizing: border-box; }
 </style>
 
