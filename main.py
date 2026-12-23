@@ -3402,7 +3402,7 @@ def index():
           img.className = 'thumb';
 
 
-          img.loading = 'lazy';
+          img.loading = 'eager';
 
 
           img.src = safeCoverUrl(cov);
