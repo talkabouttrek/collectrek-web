@@ -4385,6 +4385,28 @@ def index():
 
       if (!title) { alert('Title is required.'); return; }
 
+      const _normIsbn = (document.getElementById('manualIsbn').value || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+      const _normTitle = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const _pool = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length)
+        ? _ctAllMerged
+        : (typeof allItems !== 'undefined' && Array.isArray(allItems) ? allItems : []);
+      const _existing = _pool.find(it => {
+        const itIsbn = String(it.isbn || it.upc || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+        const itTitle = String(it.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        return (_normIsbn && itIsbn && itIsbn === _normIsbn) || (_normTitle && itTitle && itTitle === _normTitle);
+      });
+      if (_existing) {
+        const _cid = String(_existing.catalog_id || _existing.id || '').toUpperCase();
+        if (_cid) {
+          const _store = JSON.parse(localStorage.getItem('ct_local_v1') || '{}');
+          _store[_cid] = Object.assign({}, _store[_cid] || {}, { status: status, updated_at: new Date().toISOString() });
+          localStorage.setItem('ct_local_v1', JSON.stringify(_store));
+        }
+        closeScanModal();
+        if (typeof loadItems === 'function') loadItems();
+        if (typeof openDetail === 'function') openDetail(_existing.id || _existing.catalog_id);
+        return;
+      }
 
       const res = await fetch('/api/items', {
 
