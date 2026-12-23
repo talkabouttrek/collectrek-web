@@ -3785,7 +3785,8 @@ def index():
         .map(o => o.value).filter(Boolean);
 
 
-      const merged = Array.from(new Set([...DEFAULT_SERIES_LIST, ...existingOpts]));
+      const _defSeries = (typeof DEFAULT_SERIES_LIST !== 'undefined' && Array.isArray(DEFAULT_SERIES_LIST)) ? DEFAULT_SERIES_LIST : [];
+      const merged = Array.from(new Set([..._defSeries, ...existingOpts]));
 
 
       sSel.innerHTML = '';
