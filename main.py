@@ -2626,7 +2626,7 @@ def index():
         <div style="font-size:0.78rem;color:#E2B475;font-weight:700;">SYNOPSIS</div>
 
 
-        <div id="dSynopsis" class="syn-box"></div>
+        <div id="dSynopsis" class="syn-box" style="max-height:240px;overflow-y:auto;overflow-x:hidden;line-height:1.5;padding:10px 12px 16px 12px;background:#0d111a;border:1px solid #2b3242;border-radius:8px;box-sizing:border-box;margin-bottom:10px;position:relative;"></div>
 
 
       </div>
