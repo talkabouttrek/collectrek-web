@@ -2127,6 +2127,48 @@ def printable_checklist(
 from fastapi.responses import Response as _ProxyResponse
 import urllib.request as _urllib_req
 
+
+
+@app.post("/api/event")
+async def log_app_event(request: Request):
+    """Log anonymous visit or pwa_install events to Turso."""
+    try:
+        body = await request.json()
+        event = str(body.get("event", "")).strip().lower()
+        if event not in ("visit", "pwa_install"):
+            return {"ok": False}
+        turso_exec(
+            "CREATE TABLE IF NOT EXISTS app_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "event TEXT NOT NULL, "
+            "created_at TEXT DEFAULT (datetime('now')))"
+        )
+        turso_exec("INSERT INTO app_events (event) VALUES (?)", [event])
+        return {"ok": True}
+    except Exception:
+        return {"ok": False}
+
+
+@app.get("/api/stats")
+def get_app_stats():
+    """Return total logged visits and PWA installs from Turso."""
+    try:
+        turso_exec(
+            "CREATE TABLE IF NOT EXISTS app_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "event TEXT NOT NULL, "
+            "created_at TEXT DEFAULT (datetime('now')))"
+        )
+        res = turso_exec("SELECT event, COUNT(*) FROM app_events GROUP BY event")
+        counts = {"visit": 0, "pwa_install": 0}
+        for row in res.get("rows", []):
+            ev = str(row[0].get("value") if isinstance(row[0], dict) else row[0])
+            ct = int(row[1].get("value") if isinstance(row[1], dict) else row[1])
+            counts[ev] = ct
+        return counts
+    except Exception as e:
+        return {"error": str(e)}
+
 @app.get("/api/img")
 def api_img_proxy(url: str):
     if not url or "static.wikia.nocookie.net" not in url:
@@ -6078,6 +6120,28 @@ function ctBulkApply(newStatus) {
   </div>
 </div>
 
+
+<script>
+(function() {
+  try {
+    if (!sessionStorage.getItem('ct_visit_logged')) {
+      sessionStorage.setItem('ct_visit_logged', '1');
+      fetch('/api/event', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({event: 'visit'})
+      }).catch(function(){});
+    }
+    window.addEventListener('appinstalled', function() {
+      fetch('/api/event', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({event: 'pwa_install'})
+      }).catch(function(){});
+    });
+  } catch (e) {}
+})();
+</script>
 </body>
 
 
