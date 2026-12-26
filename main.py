@@ -1019,34 +1019,55 @@ def get_filters():
 
 
 def suggest_items(q: str = ""):
-    """Suggest items using Turso catalog_fts (including Memory Beta/Alpha wiki text)."""
+    """Inline keyword suggestion search via Turso catalog_fts (Memory Beta/Alpha)."""
     import re as _re
-    q_raw = (q if 'q' in locals() else "").strip()
-    if not q_raw:
-        return {"items": []}
-    tokens = _re.findall(r"[A-Za-z0-9]+", q_raw)
+    term_raw = (q or "").strip()
+    if len(term_raw) < 2:
+        return {"query": term_raw, "count": 0, "results": []}
+
+    tokens = _re.findall(r"[A-Za-z0-9]+", term_raw)
     if not tokens:
-        return {"items": []}
+        return {"query": term_raw, "count": 0, "results": []}
+
     fts_expr = " AND ".join(f"{tok}*" for tok in tokens)
+    results = []
     try:
-        res = turso_exec(
+        rows = turso_exec(
             f"SELECT {COLS} FROM catalog_items WHERE id IN "
             f"(SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 40) "
             f"ORDER BY title ASC LIMIT 40",
             [fts_expr],
         )
-        return {"items": res}
+        results = rows if isinstance(rows, list) else []
     except Exception:
-        # Fallback to LIKE search if catalog_fts is unavailable
-        like = f"%{q_raw}%"
-        res = turso_exec(
+        like = f"%{term_raw}%"
+        rows = turso_exec(
             f"SELECT {COLS} FROM catalog_items "
             f"WHERE title LIKE ? OR creator LIKE ? OR description LIKE ? OR notes LIKE ? "
             f"ORDER BY title ASC LIMIT 40",
             [like, like, like, like],
         )
-        return {"items": res}
+        results = rows if isinstance(rows, list) else []
 
+    return {"query": term_raw, "count": len(results), "results": results}
+
+
+def _ct_bump_daily_hit():
+    global _CT_STATS_INIT_DONE
+    try:
+        if not _CT_STATS_INIT_DONE:
+            turso_exec(
+                "CREATE TABLE IF NOT EXISTS app_stats (day TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 0);",
+                []
+            )
+            _CT_STATS_INIT_DONE = True
+        day = _ct_dt.now(_ct_tz.utc).strftime("%Y-%m-%d")
+        turso_exec(
+            "INSERT INTO app_stats (day, hits) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET hits = hits + 1;",
+            [day]
+        )
+    except Exception:
+        pass
 
 @app.get("/api/stats")
 def api_stats(key: str = ""):
