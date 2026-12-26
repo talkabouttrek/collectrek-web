@@ -3762,7 +3762,7 @@ def index():
         const isLast = idx === words.length - 1;
 
 
-        const m = w.match(/^([("\'\[]*)(.*?)([)"\'\].,:;!?…]*)$/);
+        const m = w.match(/^([("\'\\[]*)(.*?)([)"\'\\].,:;!?…]*)$/);
 
 
         if (!m || !m[2]) return w;
@@ -5566,7 +5566,7 @@ function ctBulkApply(newStatus) {
         if (scope === 'SUBSERIES') {
           label = String(getVal(it, 'sub_category') || getVal(it, 'parent_set') || getVal(it, 'sub_series') || '').trim() || 'Standalone';
         } else if (scope === 'DECADE') {
-          const yr = String(getVal(it, 'pub_date') || getVal(it, 'year') || '').match(/\d{4}/);
+          const yr = String(getVal(it, 'pub_date') || getVal(it, 'year') || '').match(/\\d{4}/);
           label = yr ? (yr[0].slice(0, 3) + '0s') : 'Unknown';
         } else if (scope === 'AUTHORS') {
           label = String(getVal(it, 'creator') || getVal(it, 'author') || getVal(it, 'authors') || '').trim() || 'Unknown';
