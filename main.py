@@ -1019,7 +1019,7 @@ def get_filters():
 
 
 def suggest_items(q: str = ""):
-    """Inline keyword suggestion search via Turso catalog_fts (Memory Beta/Alpha)."""
+    """Inline keyword suggestion search via Turso catalog_fts ranked by BM25 relevance."""
     import re as _re
     term_raw = (q or "").strip()
     if len(term_raw) < 2:
@@ -1033,9 +1033,10 @@ def suggest_items(q: str = ""):
     results = []
     try:
         rows = turso_exec(
-            "SELECT * FROM catalog_items WHERE id IN "
-            "(SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 40) "
-            "ORDER BY title ASC LIMIT 40",
+            "SELECT c.* FROM catalog_fts f "
+            "JOIN catalog_items c ON c.id = f.catalog_item_id "
+            "WHERE catalog_fts MATCH ? "
+            "ORDER BY f.rank LIMIT 40",
             [fts_expr],
         )
         results = rows if isinstance(rows, list) else []
@@ -2835,7 +2836,7 @@ def index():
       if (!url) return '';
 
 
-      const m = url.match(/(?:v=|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+      const m = url.match(/(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})/);
 
 
       return m ? m[1] : '';
