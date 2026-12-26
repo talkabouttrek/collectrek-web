@@ -2836,7 +2836,7 @@ def index():
       if (!url) return '';
 
 
-      const m = url.match(/(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})/);
+      const m = url.match(/(?:v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})/);
 
 
       return m ? m[1] : '';
@@ -3750,7 +3750,7 @@ def index():
       const forceUp = new Set(['TOS','TNG','DS9','VOY','ENT','DIS','PIC','SNW','LD','PRO','SFA','USS','IKS','NCC','NX','IDW','DK','RPG','TV','II','III','IV','V','VI','VII','VIII','IX','X']);
 
 
-      const words = raw.replace(/\s+/g, ' ').trim().split(' ');
+      const words = raw.replace(/\\s+/g, ' ').trim().split(' ');
 
 
       let afterBreak = true;
