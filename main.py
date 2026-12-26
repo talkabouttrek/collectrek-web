@@ -1033,18 +1033,18 @@ def suggest_items(q: str = ""):
     results = []
     try:
         rows = turso_exec(
-            f"SELECT {COLS} FROM catalog_items WHERE id IN "
-            f"(SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 40) "
-            f"ORDER BY title ASC LIMIT 40",
+            "SELECT * FROM catalog_items WHERE id IN "
+            "(SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 40) "
+            "ORDER BY title ASC LIMIT 40",
             [fts_expr],
         )
         results = rows if isinstance(rows, list) else []
     except Exception:
         like = f"%{term_raw}%"
         rows = turso_exec(
-            f"SELECT {COLS} FROM catalog_items "
-            f"WHERE title LIKE ? OR creator LIKE ? OR description LIKE ? OR notes LIKE ? "
-            f"ORDER BY title ASC LIMIT 40",
+            "SELECT * FROM catalog_items "
+            "WHERE title LIKE ? OR creator LIKE ? OR description LIKE ? OR notes LIKE ? "
+            "ORDER BY title ASC LIMIT 40",
             [like, like, like, like],
         )
         results = rows if isinstance(rows, list) else []
