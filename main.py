@@ -1019,248 +1019,34 @@ def get_filters():
 
 
 def suggest_items(q: str = ""):
-
-
-    """Inline keyword suggestion search across title, creator, series, description, and notes."""
-
-
-    term_raw = (q or "").strip()
-
-
-    if len(term_raw) < 2:
-
-
-        return {"query": term_raw, "count": 0, "results": []}
-
-
-    term = f"%{term_raw}%"
-
-
-    where_parts = [
-
-
-        f'COALESCE("{COLS["title"]}", '') LIKE ?',
-
-
-        f'COALESCE("{COLS["creator"]}", '') LIKE ?',
-
-
-        f'COALESCE("{COLS["series"]}", '') LIKE ?',
-
-
-        f'COALESCE("{COLS["notes"]}", '') LIKE ?',
-
-
-    ]
-
-
-    params = [term, term, term, term]
-
-
-    if COLS.get("description"):
-
-
-        where_parts.append(f'COALESCE("{COLS["description"]}", '') LIKE ?')
-
-
-        params.append(term)
-
-
-    where_sql = " OR ".join(where_parts)
-
-
-    desc_sel = f'"{COLS["description"]}" AS description' if COLS.get("description") else "'' AS description"
-
-
-    sql = f"""
-
-
-        SELECT
-
-
-            rowid AS _rowid,
-
-
-            "{COLS["id"]}" AS id,
-
-
-            "{COLS["title"]}" AS title,
-
-
-            "{COLS["creator"]}" AS creator,
-
-
-            "{COLS["series"]}" AS series,
-
-
-            "{COLS["status"]}" AS status,
-
-
-            {desc_sel}
-
-
-        FROM catalog_items
-
-
-        WHERE {where_sql}
-
-
-        ORDER BY
-
-
-            CASE
-
-
-                WHEN COALESCE("{COLS["title"]}", '') LIKE ? THEN 1
-
-
-                WHEN COALESCE("{COLS["series"]}", '') LIKE ? THEN 2
-
-
-                WHEN COALESCE("{COLS["creator"]}", '') LIKE ? THEN 3
-
-
-                ELSE 4
-
-
-            END,
-
-
-            "{COLS["title"]}" ASC
-
-
-        LIMIT 25;
-
-
-    """
-
-
-    params.extend([term, term, term])
-
-
-    rows = turso_exec(sql, params)
-
-
-    for r in rows:
-
-
-        r.setdefault("kind", "Book")
-
-
-        r.setdefault("source_book", None)
-
-
-
-
-
+    """Suggest items using Turso catalog_fts (including Memory Beta/Alpha wiki text)."""
+    import re as _re
+    q_raw = (q if 'q' in locals() else "").strip()
+    if not q_raw:
+        return {"items": []}
+    tokens = _re.findall(r"[A-Za-z0-9]+", q_raw)
+    if not tokens:
+        return {"items": []}
+    fts_expr = " AND ".join(f"{tok}*" for tok in tokens)
     try:
-
-
-        ss_sql = """
-
-
-            SELECT
-
-
-                id,
-
-
-                title,
-
-
-                author AS creator,
-
-
-                series,
-
-
-                read_status AS status,
-
-
-                source_book,
-
-
-                'Short Story' AS kind,
-
-
-                '' AS description
-
-
-            FROM short_stories
-
-
-            WHERE COALESCE(title, '') LIKE ?
-
-
-               OR COALESCE(author, '') LIKE ?
-
-
-               OR COALESCE(source_book, '') LIKE ?
-
-
-            ORDER BY
-
-
-                CASE WHEN COALESCE(title, '') LIKE ? THEN 1 ELSE 2 END,
-
-
-                title ASC
-
-
-            LIMIT 15;
-
-
-        """
-
-
-        ss_rows = turso_exec(ss_sql, [term, term, term, term])
-
-
-        rows.extend(ss_rows)
-
-
-    except Exception:
-
-
-        pass
-
-
-
-
-
-    return {"query": term_raw, "count": len(rows), "results": rows}
-
-
-
-
-
-
-
-
-
-# CT_ANON_STATS: lightweight anonymous daily visit counter in Turso
-import os as _ct_os
-from datetime import datetime as _ct_dt, timezone as _ct_tz
-
-_CT_STATS_KEY = _ct_os.environ.get("STATS_KEY", "ncc1701d")
-_CT_STATS_INIT_DONE = False
-
-def _ct_bump_daily_hit():
-    global _CT_STATS_INIT_DONE
-    try:
-        if not _CT_STATS_INIT_DONE:
-            turso_exec(
-                "CREATE TABLE IF NOT EXISTS app_stats (day TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 0);",
-                []
-            )
-            _CT_STATS_INIT_DONE = True
-        day = _ct_dt.now(_ct_tz.utc).strftime("%Y-%m-%d")
-        turso_exec(
-            "INSERT INTO app_stats (day, hits) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET hits = hits + 1;",
-            [day]
+        res = turso_exec(
+            f"SELECT {COLS} FROM catalog_items WHERE id IN "
+            f"(SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH ? LIMIT 40) "
+            f"ORDER BY title ASC LIMIT 40",
+            [fts_expr],
         )
+        return {"items": res}
     except Exception:
-        pass
+        # Fallback to LIKE search if catalog_fts is unavailable
+        like = f"%{q_raw}%"
+        res = turso_exec(
+            f"SELECT {COLS} FROM catalog_items "
+            f"WHERE title LIKE ? OR creator LIKE ? OR description LIKE ? OR notes LIKE ? "
+            f"ORDER BY title ASC LIMIT 40",
+            [like, like, like, like],
+        )
+        return {"items": res}
+
 
 @app.get("/api/stats")
 def api_stats(key: str = ""):
