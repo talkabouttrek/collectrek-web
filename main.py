@@ -3137,8 +3137,11 @@ def index():
         } else if ((typeof currentView !== 'undefined' && currentView === 'read') || (typeof view !== 'undefined' && view === 'read') || (typeof activeTab !== 'undefined' && activeTab === 'read') || (typeof currentTab !== 'undefined' && currentTab === 'read')) {
           const _rl = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
           allItems = _ctAllMerged.filter(it => {
-            const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || it.catalog_id || it.id || '').trim().toUpperCase();
-            const loc = _rl[cid] || {};
+            const _idK = (it && it.id !== undefined && it.id !== null) ? String(it.id).trim() : '';
+            const _catK = (it && it.catalog_id !== undefined && it.catalog_id !== null) ? String(it.catalog_id).trim() : '';
+            const _ctK = (typeof _ctKey === 'function') ? _ctKey(it) : '';
+            const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || _catK || _idK || '').trim().toUpperCase();
+            const loc = _rl[_idK] || _rl[_catK] || _rl[_ctK] || _rl[cid] || {};
             const v = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : ((loc.is_read !== undefined) ? loc.is_read : it.consumed));
             return ['1', 'true', 'read', 'yes'].includes(String(v ?? '').trim().toLowerCase());
           });
@@ -3146,8 +3149,11 @@ def index():
         const _sbLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
         const _sbSrc = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length) ? _ctAllMerged : allItems;
         const readCnt = _sbSrc.filter(it => {
-          const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || it.catalog_id || it.id || '').trim().toUpperCase();
-          const loc = _sbLocal[cid] || {};
+          const _idK = (it && it.id !== undefined && it.id !== null) ? String(it.id).trim() : '';
+          const _catK = (it && it.catalog_id !== undefined && it.catalog_id !== null) ? String(it.catalog_id).trim() : '';
+          const _ctK = (typeof _ctKey === 'function') ? _ctKey(it) : '';
+          const cid = String((colMap.catalog_id && it[colMap.catalog_id]) || it[colMap.id] || _catK || _idK || '').trim().toUpperCase();
+          const loc = _sbLocal[_idK] || _sbLocal[_catK] || _sbLocal[_ctK] || _sbLocal[cid] || {};
           const v = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : it.consumed);
           return ['1', 'true', 'read', 'yes'].includes(String(v ?? '').trim().toLowerCase());
         }).length;
