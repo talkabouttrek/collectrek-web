@@ -5184,7 +5184,10 @@ function formatSuggestBadge(r) {
   }
   function _ctApplyLocal(item) {
     if (!item) return item;
-    const local = _ctLoadLocal()[_ctKey(item)];
+    const _store = _ctLoadLocal();
+    const _idKey = item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
+    const _catKey = item.catalog_id !== undefined && item.catalog_id !== null ? String(item.catalog_id).trim() : '';
+    const local = _store[_idKey] || _store[_catKey] || _store[_ctKey(item)];
     if (!local) return item;
     return Object.assign({}, item, {
       status: local.status !== undefined ? local.status : '',
