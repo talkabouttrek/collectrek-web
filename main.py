@@ -2836,7 +2836,7 @@ def index():
       if (!url) return '';
 
 
-      const m = url.match(/(?:v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})/);
+      const m = url.match(/(?:v=|youtu\\.be\\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
 
 
       return m ? m[1] : '';
