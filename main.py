@@ -1,4 +1,4 @@
-import os
+﻿import os
 
 
 import re
@@ -6202,3 +6202,14 @@ async def api_toggle_read(payload: dict):
 
 
 
+
+# event_fallback_422_guard
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+@app.exception_handler(422)
+async def _collectrek_422_handler(request: Request, exc):
+    if request.url.path == "/api/event":
+        return JSONResponse(status_code=202, content={"ok": True, "ignored_validation": True})
+    from fastapi.exception_handlers import request_validation_exception_handler
+    return await request_validation_exception_handler(request, exc)
