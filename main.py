@@ -3886,7 +3886,7 @@ def index():
       const m = matches[0];
 
 
-      const owned = isItemOwned(m[colMap.status]);
+      const owned = isItemOwned((m && (m[colMap.status] || m.status)) || '');
 
 
       const alertBox = document.getElementById('dupAlert');
@@ -5277,6 +5277,7 @@ function formatSuggestBadge(r) {
         setTimeout(function() {
           try { if (typeof applyFilters === 'function') applyFilters(); } catch (_) {}
           try { if (typeof loadCommendations === 'function') loadCommendations(); } catch (_) {}
+          try { if (typeof renderCatalog === 'function') renderCatalog(); } catch (_) {}
           if (msg) {
             msg.textContent = `Merged ${Object.keys(parsed).length} entries (${added} new, ${updated} updated, ${skipped} kept newer).`;
           }
