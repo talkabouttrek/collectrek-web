@@ -5223,22 +5223,67 @@ function formatSuggestBadge(r) {
     if (msg) msg.textContent = `Exported collectrek_backup_${stamp}.json`;
   }
   function ctImportBackup(evt) {
-    const file = evt.target && evt.target.files && evt.target.files[0];
+    const file = evt && evt.target && evt.target.files && evt.target.files[0];
     if (!file) return;
+    const msg = document.getElementById('ctBackupMsg');
+    if (msg) msg.textContent = 'Reading backup file...';
     const reader = new FileReader();
     reader.onload = function() {
-      const msg = document.getElementById('ctBackupMsg');
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid');
-        localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(parsed));
-        if (msg) msg.textContent = `Restored ${Object.keys(parsed).length} entries.`;
-        if (typeof applyFilters === 'function') applyFilters();
-        if (typeof loadCommendations === 'function') loadCommendations();
+
+        const existing = (typeof _ctLoadLocal === 'function')
+          ? _ctLoadLocal()
+          : JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}');
+
+        const merged = Object.assign({}, existing);
+        let added = 0;
+        let updated = 0;
+        let skipped = 0;
+
+        for (const [key, incoming] of Object.entries(parsed)) {
+          if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) continue;
+          const prev = existing[key];
+          if (!prev) {
+            merged[key] = incoming;
+            added += 1;
+            continue;
+          }
+
+          const prevTs = Date.parse(prev.updated_at || '') || 0;
+          const nextTs = Date.parse(incoming.updated_at || '') || 0;
+
+          if (nextTs >= prevTs) {
+            merged[key] = Object.assign({}, prev, incoming, {
+              consumed: incoming.consumed !== undefined ? (incoming.consumed ? 1 : 0) : (prev.consumed ? 1 : 0),
+              rank_rating: incoming.rank_rating !== undefined ? Number(incoming.rank_rating || 0) : Number(prev.rank_rating || 0),
+              notes: incoming.notes !== undefined && incoming.notes !== '' ? incoming.notes : (prev.notes || ''),
+            });
+            updated += 1;
+          } else {
+            skipped += 1;
+          }
+        }
+
+        const serialized = JSON.stringify(merged);
+        localStorage.setItem(_CT_LOCAL_KEY, serialized);
+
+        if (msg) {
+          msg.textContent = `Merged ${Object.keys(parsed).length} entries (${added} new, ${updated} updated, ${skipped} kept newer). Refreshing...`;
+        }
+
+        setTimeout(function() {
+          try { if (typeof applyFilters === 'function') applyFilters(); } catch (_) {}
+          try { if (typeof loadCommendations === 'function') loadCommendations(); } catch (_) {}
+          if (msg) {
+            msg.textContent = `Merged ${Object.keys(parsed).length} entries (${added} new, ${updated} updated, ${skipped} kept newer).`;
+          }
+        }, 50);
       } catch (_) {
         if (msg) msg.textContent = 'Import failed: invalid JSON backup file.';
       } finally {
-        evt.target.value = '';
+        if (evt && evt.target) evt.target.value = '';
       }
     };
     reader.readAsText(file);
