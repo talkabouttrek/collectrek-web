@@ -3126,13 +3126,14 @@ def index():
 
         const _ctAllMerged = allItems.map(it => (typeof _ctApplyLocal === 'function' ? _ctApplyLocal(it) : it));
         const _ctIsWish = (v) => (typeof isItemWishlist === 'function' ? isItemWishlist(v) : ['wishlist','wishlisted','want'].includes((v || '').toString().trim().toLowerCase()));
-        const ownedCnt = _ctAllMerged.filter(it => isItemOwned(it[colMap.status])).length;
-        const wishCnt = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status])).length;
+        const _ctStatusOf = (it) => (it && (it[colMap.status] || it.status)) || '';
+        const ownedCnt = _ctAllMerged.filter(it => isItemOwned(_ctStatusOf(it))).length;
+        const wishCnt = _ctAllMerged.filter(it => _ctIsWish(_ctStatusOf(it))).length;
         const _ctActiveView = (typeof currentView !== 'undefined' ? currentView : 'all');
         if (_ctActiveView === 'owned') {
-          allItems = _ctAllMerged.filter(it => isItemOwned(it[colMap.status]));
+          allItems = _ctAllMerged.filter(it => isItemOwned(_ctStatusOf(it)));
         } else if (_ctActiveView === 'wishlist') {
-          allItems = _ctAllMerged.filter(it => _ctIsWish(it[colMap.status]));
+          allItems = _ctAllMerged.filter(it => _ctIsWish(_ctStatusOf(it)));
         } else if ((typeof currentView !== 'undefined' && currentView === 'read') || (typeof view !== 'undefined' && view === 'read') || (typeof activeTab !== 'undefined' && activeTab === 'read') || (typeof currentTab !== 'undefined' && currentTab === 'read')) {
           const _rl = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
           allItems = _ctAllMerged.filter(it => {
@@ -3186,7 +3187,7 @@ def index():
         const idx = renderedCount + offset;
 
 
-        const owned = isItemOwned(item[colMap.status]);
+        const owned = isItemOwned((item && (item[colMap.status] || item.status)) || '');
 
 
         const tatUrl = extractVideoUrl(item);
