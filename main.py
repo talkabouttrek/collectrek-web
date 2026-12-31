@@ -1939,43 +1939,79 @@ import urllib.request as _urllib_req
 
 @app.post("/api/event")
 async def log_app_event(request: Request):
-    """Log anonymous visit or pwa_install events to Turso."""
+    """Log anonymous visit or pwa_install events to Turso and sync app_stats."""
     try:
         body = await request.json()
         event = str(body.get("event", "")).strip().lower()
         if event not in ("visit", "pwa_install"):
-            return {"ok": False}
+            return {"ok": False, "error": "invalid_event"}
+
         turso_exec(
             "CREATE TABLE IF NOT EXISTS app_events ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
             "event TEXT NOT NULL, "
-            "created_at TEXT DEFAULT (datetime('now')))"
+            "created_at TEXT DEFAULT (datetime('now')))",
+            [],
         )
         turso_exec("INSERT INTO app_events (event) VALUES (?)", [event])
-        return {"ok": True}
-    except Exception:
-        return {"ok": False}
+
+        day = _ct_dt.now(_ct_tz.utc).strftime("%Y-%m-%d")
+        turso_exec(
+            "CREATE TABLE IF NOT EXISTS app_stats ("
+            "day TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 0, installs INTEGER NOT NULL DEFAULT 0)",
+            [],
+        )
+        if event == "visit":
+            turso_exec(
+                "INSERT INTO app_stats (day, hits, installs) VALUES (?, 1, 0) "
+                "ON CONFLICT(day) DO UPDATE SET hits = hits + 1",
+                [day],
+            )
+        else:
+            turso_exec(
+                "INSERT INTO app_stats (day, hits, installs) VALUES (?, 0, 1) "
+                "ON CONFLICT(day) DO UPDATE SET installs = installs + 1",
+                [day],
+            )
+        return {"ok": True, "event": event, "day": day}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
 @app.get("/api/stats")
 def get_app_stats():
     """Return total logged visits and PWA installs from Turso."""
     try:
-        turso_exec(
-            "CREATE TABLE IF NOT EXISTS app_events ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "event TEXT NOT NULL, "
-            "created_at TEXT DEFAULT (datetime('now')))"
-        )
-        res = turso_exec("SELECT event, COUNT(*) FROM app_events GROUP BY event")
+        res = turso_exec("SELECT event, COUNT(*) FROM app_events GROUP BY event", [])
+        rows = res.get("rows", []) if isinstance(res, dict) else (res or [])
         counts = {"visit": 0, "pwa_install": 0}
-        for row in res.get("rows", []):
-            ev = str(row[0].get("value") if isinstance(row[0], dict) else row[0])
-            ct = int(row[1].get("value") if isinstance(row[1], dict) else row[1])
+        for row in rows:
+            if isinstance(row, dict):
+                ev = str(row.get("event", ""))
+                ct = int(row.get("count", row.get("COUNT(*)", 0)) or 0)
+            else:
+                ev = str(row[0].get("value") if isinstance(row[0], dict) else row[0])
+                ct = int(row[1].get("value") if isinstance(row[1], dict) else row[1])
             counts[ev] = ct
+
+        stats_res = turso_exec(
+            "SELECT COALESCE(SUM(hits), 0), COALESCE(SUM(installs), 0) FROM app_stats",
+            [],
+        )
+        s_rows = stats_res.get("rows", []) if isinstance(stats_res, dict) else (stats_res or [])
+        if s_rows:
+            r0 = s_rows[0]
+            if isinstance(r0, dict):
+                counts["app_stats_hits"] = int(list(r0.values())[0] or 0)
+                counts["app_stats_installs"] = int(list(r0.values())[1] or 0)
+            else:
+                v0 = r0[0].get("value") if isinstance(r0[0], dict) else r0[0]
+                v1 = r0[1].get("value") if isinstance(r0[1], dict) else r0[1]
+                counts["app_stats_hits"] = int(v0 or 0)
+                counts["app_stats_installs"] = int(v1 or 0)
         return counts
     except Exception as e:
-        return {"error": str(e)}
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 @app.get("/api/img")
 def api_img_proxy(url: str):
@@ -6002,6 +6038,14 @@ function ctBulkApply(newStatus) {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({event: 'visit'})
+      }).catch(function(){});
+    }
+    if (window.matchMedia('(display-mode: standalone)').matches && !localStorage.getItem('ct_standalone_logged')) {
+      localStorage.setItem('ct_standalone_logged', '1');
+      fetch('/api/event', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({event: 'pwa_install'})
       }).catch(function(){});
     }
     window.addEventListener('appinstalled', function() {
