@@ -2836,7 +2836,7 @@ def index():
       if (!url) return '';
 
 
-      const m = url.match(/(?:v=|youtu\\.be\\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+      const m = url.match(/(?:v=|youtu\\.be\\/|\\/shorts\\/)([A-Za-z0-9_-]{11})/);
 
 
       return m ? m[1] : '';
@@ -3126,7 +3126,7 @@ def index():
 
         const _ctAllMerged = allItems.map(it => (typeof _ctApplyLocal === 'function' ? _ctApplyLocal(it) : it));
         const _ctIsWish = (v) => (typeof isItemWishlist === 'function' ? isItemWishlist(v) : ['wishlist','wishlisted','want'].includes((v || '').toString().trim().toLowerCase()));
-        const _ctStatusOf = (it) => (it && (it[colMap.status] || it.status)) || '';
+        const _ctStatusOf = (it) => (it && (it.status !== undefined ? it.status : it[colMap.status])) || '';
         const ownedCnt = _ctAllMerged.filter(it => isItemOwned(_ctStatusOf(it))).length;
         const wishCnt = _ctAllMerged.filter(it => _ctIsWish(_ctStatusOf(it))).length;
         const _ctActiveView = (typeof currentView !== 'undefined' ? currentView : 'all');
@@ -3145,6 +3145,8 @@ def index():
             const v = (loc.consumed !== undefined) ? loc.consumed : ((loc.read !== undefined) ? loc.read : ((loc.is_read !== undefined) ? loc.is_read : it.consumed));
             return ['1', 'true', 'read', 'yes'].includes(String(v ?? '').trim().toLowerCase());
           });
+        } else {
+          allItems = _ctAllMerged;
         }
         const _sbLocal = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : {};
         const _sbSrc = (typeof _ctAllMerged !== 'undefined' && Array.isArray(_ctAllMerged) && _ctAllMerged.length) ? _ctAllMerged : allItems;
@@ -3623,6 +3625,7 @@ def index():
       activeBook.consumed = consumed;
       activeBook.notes = notes;
       activeBook.read_date = read_date;
+      activeBook.rank_rating = rank_rating;
       if (typeof closeModal === 'function') closeModal('detailModal');
       if (typeof loadItems === 'function') loadItems();
     }
@@ -4268,9 +4271,9 @@ def index():
       if (_existing) {
         const _cid = String(_existing.catalog_id || _existing.id || '').toUpperCase();
         if (_cid) {
-          const _store = JSON.parse(localStorage.getItem('ct_local_v1') || '{}');
+          const _store = (typeof _ctLoadLocal === 'function') ? _ctLoadLocal() : JSON.parse(localStorage.getItem(typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'ct_local_v1') || '{}');
           _store[_cid] = Object.assign({}, _store[_cid] || {}, { status: status, updated_at: new Date().toISOString() });
-          localStorage.setItem('ct_local_v1', JSON.stringify(_store));
+          if (typeof _ctSaveLocal === 'function') { _ctSaveLocal(_store); } else { localStorage.setItem(_CT_LOCAL_KEY, JSON.stringify(_store)); }
         }
         closeScanModal();
         if (typeof loadItems === 'function') loadItems();
@@ -5177,7 +5180,7 @@ function formatSuggestBadge(r) {
 
   const _CT_LOCAL_KEY = 'collectrek_local_v1';
   function _ctLoadLocal() {
-    try { return JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}') || {}; }
+    try { return JSON.parse(localStorage.getItem(typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'ct_local_v1') || '{}') || {}; }
     catch (_) { return {}; }
   }
   function _ctSaveLocal(map) {
@@ -5193,15 +5196,20 @@ function formatSuggestBadge(r) {
     const _store = _ctLoadLocal();
     const _idKey = item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
     const _catKey = item.catalog_id !== undefined && item.catalog_id !== null ? String(item.catalog_id).trim() : '';
-    const local = _store[_idKey] || _store[_catKey] || _store[_ctKey(item)];
+    const _ck = _ctKey(item);
+    const local = _store[_idKey] || _store[_catKey] || _store[_ck] || _store[_idKey.toUpperCase()] || _store[_catKey.toUpperCase()] || _store[_ck.toUpperCase()];
     if (!local) return item;
-    return Object.assign({}, item, {
+    const _merged = Object.assign({}, item, {
       status: local.status !== undefined ? local.status : '',
       consumed: local.consumed !== undefined ? local.consumed : 0,
       read_date: local.read_date !== undefined ? local.read_date : item.read_date,
       rank_rating: local.rank_rating !== undefined ? local.rank_rating : item.rank_rating,
       notes: local.notes !== undefined ? local.notes : item.notes,
     });
+    if (typeof colMap !== 'undefined' && colMap && colMap.status) {
+      _merged[colMap.status] = _merged.status;
+    }
+    return _merged;
   }
   function _ctSetLocalEntry(item, data) {
     const k = _ctKey(item);
@@ -5218,7 +5226,7 @@ function formatSuggestBadge(r) {
     _ctSaveLocal(map);
   }
   function ctExportBackup() {
-    const data = localStorage.getItem(_CT_LOCAL_KEY) || '{}';
+    const data = localStorage.getItem(typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'ct_local_v1') || '{}';
     const blob = new Blob([data], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -5245,7 +5253,7 @@ function formatSuggestBadge(r) {
 
         const existing = (typeof _ctLoadLocal === 'function')
           ? _ctLoadLocal()
-          : JSON.parse(localStorage.getItem(_CT_LOCAL_KEY) || '{}');
+          : JSON.parse(localStorage.getItem(typeof _CT_LOCAL_KEY !== 'undefined' ? _CT_LOCAL_KEY : 'ct_local_v1') || '{}');
 
         const merged = Object.assign({}, existing);
         let added = 0;
