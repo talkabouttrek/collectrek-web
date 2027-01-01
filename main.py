@@ -1956,6 +1956,13 @@ async def log_app_event(request: Request):
 def get_app_stats():
     """Return total logged visits and PWA installs from Turso."""
     try:
+        turso_exec(
+            "CREATE TABLE IF NOT EXISTS app_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "event TEXT NOT NULL, "
+            "created_at TEXT DEFAULT (datetime('now')))",
+            [],
+        )
         res = turso_exec("SELECT event, COUNT(*) FROM app_events GROUP BY event", [])
         rows = res.get("rows", []) if isinstance(res, dict) else (res or [])
         counts = {"visit": 0, "pwa_install": 0}
