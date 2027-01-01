@@ -1070,32 +1070,6 @@ def _ct_bump_daily_hit():
     except Exception:
         pass
 
-@app.get("/api/stats")
-def api_stats(key: str = ""):
-    if key != _CT_STATS_KEY:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    try:
-        turso_exec(
-            "CREATE TABLE IF NOT EXISTS app_stats (day TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 0);",
-            []
-        )
-        res = turso_exec("SELECT day, hits FROM app_stats ORDER BY day DESC LIMIT 30;", [])
-        rows = []
-        if isinstance(res, dict) and "rows" in res:
-            for r in res["rows"]:
-                rows.append({"day": r[0] if isinstance(r, (list, tuple)) else r.get("day"),
-                             "hits": int(r[1] if isinstance(r, (list, tuple)) else r.get("hits", 0))})
-        elif isinstance(res, list):
-            for r in res:
-                if isinstance(r, dict):
-                    rows.append({"day": r.get("day"), "hits": int(r.get("hits", 0))})
-                elif isinstance(r, (list, tuple)) and len(r) >= 2:
-                    rows.append({"day": r[0], "hits": int(r[1])})
-        total = sum(x["hits"] for x in rows)
-        return {"ok": True, "total_hits_30d": total, "daily": rows}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
 @app.get("/api/items")
 
 
