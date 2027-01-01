@@ -1062,7 +1062,11 @@ def _ct_bump_daily_hit():
                 []
             )
             _CT_STATS_INIT_DONE = True
-        day = _ct_dt.now(_ct_tz.utc).strftime("%Y-%m-%d")
+        try:
+            _dt, _tz = _ct_dt, _ct_tz
+        except NameError:
+            from datetime import datetime as _dt, timezone as _tz
+        day = _dt.now(_tz.utc).strftime("%Y-%m-%d")
         turso_exec(
             "INSERT INTO app_stats (day, hits) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET hits = hits + 1;",
             [day]
