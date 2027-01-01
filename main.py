@@ -1938,7 +1938,11 @@ async def log_app_event(request: Request):
         )
         turso_exec("INSERT INTO app_events (event) VALUES (?)", [event])
 
-        day = _ct_dt.now(_ct_tz.utc).strftime("%Y-%m-%d")
+        try:
+            _dt, _tz = _ct_dt, _ct_tz
+        except NameError:
+            from datetime import datetime as _dt, timezone as _tz
+        day = _dt.now(_tz.utc).strftime("%Y-%m-%d")
         turso_exec(
             "CREATE TABLE IF NOT EXISTS app_stats ("
             "day TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 0, installs INTEGER NOT NULL DEFAULT 0)",
