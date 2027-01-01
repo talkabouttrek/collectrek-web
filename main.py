@@ -1911,6 +1911,11 @@ import urllib.request as _urllib_req
 
 
 
+try:
+    Request  # noqa: F821
+except NameError:
+    from fastapi import Request  # type: ignore
+
 @app.post("/api/event")
 async def log_app_event(request: Request):
     """Log anonymous visit or pwa_install events to Turso and sync app_stats."""
